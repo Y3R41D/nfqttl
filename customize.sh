@@ -41,6 +41,12 @@ set_perm "$MODPATH/action.sh" 0 0 0755
 set_perm "$MODPATH/uninstall.sh" 0 0 0755
 mkdir -p /data/adb/nfqttl
 
+# Instalar es un "reintentar" explicito: limpiar el modo seguro.
+if [ -f /data/adb/nfqttl/SAFEMODE ]; then
+    ui_print " Aviso: habia SAFEMODE activo; se limpia al instalar."
+fi
+rm -f /data/adb/nfqttl/SAFEMODE /data/adb/nfqttl/.starting
+
 ui_print " "
 ui_print " Instalado. Reinicia para activar."
 ui_print " Config: /data/adb/nfqttl/config"

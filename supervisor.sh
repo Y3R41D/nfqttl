@@ -25,6 +25,11 @@ STATE=$LOGDIR/state.log
 MAXLOG=2097152
 MAX_RESTARTS=3
 RESTART_WINDOW=600
+# A run must stay healthy this long before it is "confirmed". If the phone
+# dies before that, the next start refuses to touch the network (SAFEMODE).
+CONFIRM_S=${NFQTTL_CONFIRM_S:-300}
+SAFE=$LOGDIR/SAFEMODE
+MARK=$LOGDIR/.starting
 
 mkdir -p "$LOGDIR"
 
@@ -261,10 +266,49 @@ snapshot() {
     } > "$STATE.tmp" 2>&1 && mv -f "$STATE.tmp" "$STATE"
     dmesg 2>/dev/null | tail -n 2000 > "$LOGDIR/dmesg.snap.tmp" 2>/dev/null \
         && mv -f "$LOGDIR/dmesg.snap.tmp" "$LOGDIR/dmesg.snap"
+    # Heartbeat + fsync. A hard reset drops the last seconds of ext4 writes
+    # (an entire boot's log was lost that way), so keep a tiny record of the
+    # last known good state and flush it every cycle.
+    echo "$(date '+%F %T') uptime=$(cut -d. -f1 /proc/uptime) pid=$(daemon_pid) restarts=$restarts confirmed=$confirmed" \
+        > "$LOGDIR/heartbeat.tmp" 2>/dev/null \
+        && mv -f "$LOGDIR/heartbeat.tmp" "$LOGDIR/heartbeat" && sync
 }
 
 save_pstore
 echo $$ > "$LOGDIR/supervisor.pid"
+
+# Safe mode. A run writes MARK before touching iptables and only clears it
+# after CONFIRM_S of healthy operation. Finding MARK at startup means the
+# previous run died inside that window (panic, hang, or a hard reset), so do
+# nothing this boot: the phone keeps plain connectivity and the operator
+# decides when to try again. Reinstalling the zip clears the flag.
+if [ -f "$SAFE" ]; then
+    flush_rules
+    pkill -9 nfqttl 2>/dev/null
+    log "SAFEMODE: flag present, rules NOT applied (remove $SAFE to retry)"
+    exit 0
+fi
+if [ -f "$MARK" ]; then
+    {
+        echo "created $(date '+%F %T')"
+        echo "previous run: $(tr '\n' ' ' < "$MARK")"
+        echo "bootreason=$(getprop ro.boot.bootreason) kernel=$(uname -r)"
+        echo "previous run never confirmed $CONFIRM_S seconds of healthy operation"
+        echo "remove this file to let nfqttl start again"
+    } > "$SAFE"
+    rm -f "$MARK"
+    flush_rules
+    pkill -9 nfqttl 2>/dev/null
+    sync
+    log "SAFEMODE: previous run did not confirm, flag written to $SAFE"
+    exit 0
+fi
+{
+    echo "started $(date '+%F %T') pid=$$"
+    echo "bootreason=$(getprop ro.boot.bootreason) kernel=$(uname -r)"
+} > "$MARK"
+sync
+
 log "=== boot: reason=$(getprop ro.boot.bootreason) kernel=$(uname -r) args='$ARGS' ==="
 log "config: ttl=$T_TTL ttllan=$T_TLLAN split=$SPLIT queue=$QNUM iface=${WAN_FORCE:-auto}"
 log "env: android=$(getprop ro.build.version.release) sdk=$(getprop ro.build.version.sdk) abi=$(getprop ro.product.cpu.abi) boot_completed=$(getprop sys.boot_completed) iptables=$(iptables --version 2>/dev/null)"
@@ -275,7 +319,7 @@ set_offload
 
 pkill -9 nfqttl 2>/dev/null
 flush_rules
-start_daemon || { log "abort: daemon not running, rules NOT applied"; exit 1; }
+start_daemon || { log "abort: daemon not running, rules NOT applied"; rm -f "$MARK"; exit 1; }
 apply_rules
 
 # WAN device detected by the last apply_rules (mobile data can come up
@@ -284,6 +328,9 @@ WAN=
 
 restarts=0
 window=$(date +%s)
+confirmed=0
+confirm_left=$((CONFIRM_S / 15))
+[ "$confirm_left" -lt 1 ] && confirm_left=1
 while :; do
     sleep 15
     if [ -f "$LOGDIR/.disable" ]; then
@@ -292,6 +339,18 @@ while :; do
         exit 0
     fi
     snapshot
+    if [ "$confirmed" -eq 0 ]; then
+        confirm_left=$((confirm_left - 1))
+        if [ "$confirm_left" -le 0 ] && [ "$restarts" -eq 0 ] \
+           && [ "$(dmesg 2>/dev/null | grep -c 'kernel BUG')" -eq 0 ] \
+           && daemon_pid >/dev/null 2>&1; then
+            rm -f "$MARK"
+            echo "$(date '+%F %T') uptime=$(cut -d. -f1 /proc/uptime)" > "$LOGDIR/boot.ok"
+            sync
+            confirmed=1
+            log "confirmed healthy after ${CONFIRM_S}s, safe-mode marker cleared"
+        fi
+    fi
     cur=$(wan_iface)
     if [ "$cur" != "$WAN" ]; then
         log "WAN changed: '$WAN' -> '$cur', reapplying rules"

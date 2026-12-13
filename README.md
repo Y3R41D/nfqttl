@@ -36,6 +36,22 @@ rango se corrigen solos. `NFQTTL_ARGS` (p. ej.
 `NFQTTL_ARGS="-t 64 --ttllan=65 -n 6464 -s"`) tiene prioridad sobre el
 archivo para pruebas puntuales.
 
+## Modo seguro (anti-cuelgue)
+
+Antes de tocar iptables el módulo escribe `/data/adb/nfqttl/.starting` y solo
+lo borra tras **5 minutos sanos** (daemon vivo, sin `kernel BUG`). Si el
+teléfono se cae dentro de esa ventana (panic, cuelgue o apagado a la fuerza),
+en el arranque siguiente el módulo **no aplica reglas**: escribe
+`/data/adb/nfqttl/SAFEMODE` y sale, dejando el teléfono con red normal.
+
+Para reintentar: `rm /data/adb/nfqttl/SAFEMODE` o reinstalar el zip (el
+instalador lo limpia). El botón **Acción** muestra el estado y el contenido
+del flag.
+
+Cada 15 s se escribe `/data/adb/nfqttl/heartbeat` (uptime, pid, reinicios) y
+se hace `sync`: un cuelgue ya no se lleva los últimos logs a cero (ext4
+descarta las escrituras sin sincronizar al apagar a la fuerza).
+
 ## Qué cambia respecto de 2.8
 
 * Tráfico **reenviado** encolado en `mangle FORWARD` (no en PREROUTING): el

@@ -13,6 +13,14 @@ else
 fi
 echo "uptime: $(cut -d. -f1 /proc/uptime)s"
 echo "config: $(grep -v '^[[:space:]]*#' "$LOGDIR/config" 2>/dev/null | grep . | tr '\n' ' ')"
+if [ -f "$LOGDIR/SAFEMODE" ]; then
+    echo "SAFEMODE: ACTIVO (no se aplican reglas)"
+    sed 's/^/  /' "$LOGDIR/SAFEMODE"
+    echo "  reintentar: rm $LOGDIR/SAFEMODE"
+else
+    echo "SAFEMODE: no"
+fi
+[ -f "$LOGDIR/heartbeat" ] && echo "latido: $(cat "$LOGDIR/heartbeat")"
 echo
 echo "=== reglas ==="
 iptables -w 5 -t mangle -S 2>/dev/null | grep -E 'nfqttl|NFQUEUE'

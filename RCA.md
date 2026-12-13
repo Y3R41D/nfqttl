@@ -94,6 +94,14 @@ módulo no puede parecer un bootloop (los gestores desactivan el módulo
 después de varios arranques fallidos) y no compite con netd por el lock de
 xtables durante el arranque.
 
+## Modo seguro
+
+El módulo escribe `.starting` antes de tocar iptables y lo borra recién tras
+5 minutos sanos. Si el arranque siguiente encuentra la marca (el anterior
+murió dentro de la ventana), escribe `SAFEMODE` y no aplica reglas: el
+teléfono queda con red normal y sin ciclo de cuelgues. Se limpia borrando
+`/data/adb/nfqttl/SAFEMODE` o reinstalando el zip.
+
 ## Logs persistentes
 
 `service.sh` lanza `supervisor.sh`, que:

@@ -19,6 +19,23 @@
 2. Reiniciar.
 3. El módulo arranca solo (service.sh -> supervisor.sh).
 
+## Configuración
+
+Al primer arranque se crea `/data/adb/nfqttl/config`:
+
+```ini
+ttl=64          # TTL de los paquetes que salen por la WAN
+ttllan=65       # TTL de los paquetes que entran desde la LAN
+split=1         # 1 = partir secuencias TCP (anti-DPI), 0 = apagado
+queue=6464      # numero de cola NFQUEUE
+interface=      # interfaz WAN forzada; vacio = detectarla sola
+```
+
+Se lee en cada arranque: edita el archivo y reinicia. Los valores fuera de
+rango se corrigen solos. `NFQTTL_ARGS` (p. ej.
+`NFQTTL_ARGS="-t 64 --ttllan=65 -n 6464 -s"`) tiene prioridad sobre el
+archivo para pruebas puntuales.
+
 ## Qué cambia respecto de 2.8
 
 * Tráfico **reenviado** encolado en `mangle FORWARD` (no en PREROUTING): el

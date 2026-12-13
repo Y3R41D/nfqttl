@@ -41,4 +41,5 @@ mkdir -p /data/adb/nfqttl
 
 ui_print " "
 ui_print " Instalado. Reinicia para activar."
-ui_print " Logs: /data/adb/nfqttl/"
+ui_print " Config: /data/adb/nfqttl/config"
+ui_print " Logs:   /data/adb/nfqttl/"

@@ -18,19 +18,7 @@
 
 MODDIR=${0%/*}
 LOGDIR=/data/adb/nfqttl
-QNUM=${NFQTTL_QUEUE:-6464}
-ARGS=${NFQTTL_ARGS:--s -u}
-
-# The OUTPUT queue only exists to split the phone's own TCP connections: the
-# TTL of locally generated traffic plays no part in tethering detection. In
-# testing that queue carried ~98% of all packets (29.5k vs 667 forwarded in
-# 13 min), so it is pure overhead when the split is disabled.
-SPLIT=0
-for a in $ARGS; do
-    case "$a" in
-        -s*|--split-tcp*) SPLIT=1 ;;
-    esac
-done
+CONF=$LOGDIR/config
 LOG=$LOGDIR/module.log
 OUT=$LOGDIR/nfqttl.out
 STATE=$LOGDIR/state.log
@@ -39,6 +27,64 @@ MAX_RESTARTS=3
 RESTART_WINDOW=600
 
 mkdir -p "$LOGDIR"
+
+# Everything tunable lives in $CONF instead of being hardcoded in the
+# argument list. NFQTTL_ARGS still overrides the file for one-off debugging.
+T_TTL=64
+T_TLLAN=65
+SPLIT=1
+QNUM=6464
+WAN_FORCE=
+
+[ -f "$CONF" ] || cat > "$CONF" <<'EOF'
+# nfqttl: configuracion (se lee en cada arranque; reinicia para aplicar)
+# ttl        TTL de los paquetes que salen por la WAN          (1-255)
+# ttllan     TTL de los paquetes que entran desde la LAN       (1-255)
+# split      1 = partir secuencias TCP (anti-DPI), 0 = apagado
+# queue      numero de cola NFQUEUE (1-65535)
+# interface  fuerza la interfaz WAN; vacio = detectarla sola
+ttl=64
+ttllan=65
+split=1
+queue=6464
+interface=
+EOF
+
+while IFS='=' read -r k v; do
+    v=${v%%#*}
+    v=$(printf '%s' "$v" | tr -d ' \t\r')
+    case "$k" in
+        ttl)       T_TTL=$v ;;
+        ttllan)    T_TLLAN=$v ;;
+        split)     SPLIT=$v ;;
+        queue)     QNUM=$v ;;
+        interface) WAN_FORCE=$v ;;
+    esac
+done < "$CONF"
+
+# A typo in the config must not take the network down.
+case "$T_TTL"   in ''|*[!0-9]*) T_TTL=64 ;; esac
+case "$T_TLLAN" in ''|*[!0-9]*) T_TLLAN=65 ;; esac
+case "$QNUM"    in ''|*[!0-9]*) QNUM=6464 ;; esac
+[ "$T_TTL"   -ge 1 ] && [ "$T_TTL"   -le 255 ] || T_TTL=64
+[ "$T_TLLAN" -ge 1 ] && [ "$T_TLLAN" -le 255 ] || T_TLLAN=65
+[ "$QNUM" -ge 1 ] && [ "$QNUM" -le 65535 ] || QNUM=6464
+case "$SPLIT" in 0|1) ;; *) SPLIT=1 ;; esac
+
+if [ -n "$NFQTTL_ARGS" ]; then
+    ARGS=$NFQTTL_ARGS
+    # Keep the OUTPUT-queue decision coherent with the override.
+    SPLIT=0
+    for a in $ARGS; do
+        case "$a" in
+            -s*|--split-tcp*) SPLIT=1 ;;
+        esac
+    done
+else
+    QNUM=${NFQTTL_QUEUE:-$QNUM}
+    ARGS="-t $T_TTL --ttllan=$T_TLLAN -n $QNUM -u"
+    [ "$SPLIT" -eq 1 ] && ARGS="$ARGS -s"
+fi
 
 log() { echo "$(date '+%F %T') $*" >> "$LOG"; }
 
@@ -175,6 +221,7 @@ snapshot() {
 
 save_pstore
 log "=== boot: reason=$(getprop ro.boot.bootreason) kernel=$(uname -r) args='$ARGS' ==="
+log "config: ttl=$T_TTL ttllan=$T_TLLAN split=$SPLIT queue=$QNUM iface=${WAN_FORCE:-auto}"
 
 pkill -9 nfqttl 2>/dev/null
 flush_rules

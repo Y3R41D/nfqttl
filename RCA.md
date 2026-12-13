@@ -50,9 +50,11 @@ tráfico reenviado, ese camino no se ejecuta.
   PREROUTING. El veredicto se reanuda después de `ip_forward()` (que ya
   decrementó el TTL), así que `skb_cow()`/`pskb_expand_head()` nunca se
   alcanza y el rewrite de TTL sigue funcionando.
-- PREROUTING solo se usa con `-m addrtype --dst-type LOCAL` (paquetes
-  destinados al teléfono, nunca reenviados). Si el kernel no tiene
-  `xt_addrtype`, la regla se omite.
+- **PREROUTING no se engancha nunca**: el veredicto de un paquete encolado
+  ahí se reanuda *antes* de `ip_forward()`, así que también reentra el mismo
+  camino (por eso la regla vieja de `-m addrtype --dst-type LOCAL` era un
+  riesgo, no una excepción). `FORWARD` cubre las dos direcciones del tráfico
+  de la WAN.
 - `NFQUEUE --queue-bypass` + `NFQA_CFG_F_FAIL_OPEN`: si el handler muere o
   la cola se llena, el kernel acepta los paquetes en vez de tirar toda la
   red.

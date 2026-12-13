@@ -9,9 +9,9 @@
 #   (net/core/skbuff.c:2098). See RCA.md.
 #
 #   Forwarded traffic is therefore queued in FORWARD (after ip_forward's
-#   TTL decrement, so the rewrite still works) and PREROUTING only gets
-#   packets addressed to this device (--dst-type LOCAL), which are never
-#   forwarded and can never hit that path.
+#   TTL decrement, so the rewrite still works). PREROUTING is not hooked at
+#   all: a verdict there resumes before ip_forward() and re-enters that same
+#   path, for locally *destined* packets too.
 #
 # Also: everything is logged to /data/adb/nfqttl and the panic dump is
 # preserved on every boot, so a future reboot leaves evidence behind.
@@ -212,9 +212,13 @@ apply_rules() {
         else
             log "rules: OUTPUT queue skipped, split disabled ($t)"
         fi
-        # Locally *destined* traffic only (never forwarded -> safe).
-        $t -w 5 -t mangle -A PREROUTING -m addrtype --dst-type LOCAL -j nfqttli 2>/dev/null \
-            || log "rules: PREROUTING/addrtype skipped ($t)"
+        # PREROUTING is never hooked. A verdict for a PREROUTING packet
+        # resumes *before* ip_forward(), which is exactly the sequence that
+        # panics this kernel (nf_reinject -> ip_rcv_finish -> ip_forward ->
+        # skb_cow -> pskb_expand_head -> BUG_ON(skb_shared)). The old
+        # "-m addrtype --dst-type LOCAL" rule was skipped on this kernel
+        # anyway, and FORWARD covers both directions of the WAN traffic.
+        # Old installs may still carry the jump: del_jumps() removes it.
     done
     log "rules applied (queue $QNUM)"
 }

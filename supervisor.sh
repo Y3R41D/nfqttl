@@ -88,6 +88,18 @@ fi
 
 log() { echo "$(date '+%F %T') $*" >> "$LOG"; }
 
+# Some helpers (settings, ip) can block on a binder/routing reply during
+# boot; never let that hang the supervisor for good.
+bounded() { # seconds command...
+    secs=$1
+    shift
+    if command -v timeout >/dev/null 2>&1; then
+        timeout "$secs" "$@"
+    else
+        "$@"
+    fi
+}
+
 # pidof is toybox on stock Android and busybox under some managers; keep a
 # fallback so the watchdog works on both.
 daemon_pid() {
@@ -103,13 +115,13 @@ set_offload() {
         log "offload: 'settings' not found, cannot check tethering offload"
         return 0
     }
-    cur=$(settings get global tether_offload_disabled 2>/dev/null)
+    cur=$(bounded 10 settings get global tether_offload_disabled 2>/dev/null)
     if [ "$cur" = "1" ]; then
         log "offload: tethering offload already disabled"
         return 0
     fi
     [ -f "$LOGDIR/.offload.orig" ] || echo "${cur:-null}" > "$LOGDIR/.offload.orig"
-    if settings put global tether_offload_disabled 1 2>/dev/null; then
+    if bounded 15 settings put global tether_offload_disabled 1 2>/dev/null; then
         log "offload: tether_offload_disabled=1 (was ${cur:-null})"
     else
         log "offload: WARNING could not set tether_offload_disabled"
@@ -255,7 +267,7 @@ save_pstore
 echo $$ > "$LOGDIR/supervisor.pid"
 log "=== boot: reason=$(getprop ro.boot.bootreason) kernel=$(uname -r) args='$ARGS' ==="
 log "config: ttl=$T_TTL ttllan=$T_TLLAN split=$SPLIT queue=$QNUM iface=${WAN_FORCE:-auto}"
-log "env: android=$(getprop ro.build.version.release) sdk=$(getprop ro.build.version.sdk) abi=$(getprop ro.product.cpu.abi) iptables=$(iptables --version 2>/dev/null)"
+log "env: android=$(getprop ro.build.version.release) sdk=$(getprop ro.build.version.sdk) abi=$(getprop ro.product.cpu.abi) boot_completed=$(getprop sys.boot_completed) iptables=$(iptables --version 2>/dev/null)"
 case "$(iptables --version 2>/dev/null)" in
     *nf_tables*) log "WARNING: iptables backend is nftables; NFQUEUE on that backend is untested" ;;
 esac

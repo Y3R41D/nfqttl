@@ -31,6 +31,7 @@
 
 
 #include <sys/poll.h>
+#include <sys/syscall.h>
 
 
 #define Version "v2.8"
@@ -115,7 +116,7 @@ int checkhost(uint8_t *data, int *len){
 	if(globalArgs.splittcpsizepacket >= *len){
 		return 0;
 	}
-        for(int i = 0; *len > i; i++){
+        for(int i = 0; i + 3 < *len; i++){
                 if(data[i] == 'h' || data[i] == 'H'){
                         if((data[i+1] == 't' || data[i+1] == 'T') && (data[i+2] == 't' || data[i+2] == 'T') && (data[i+3] == 'p' || data[i+3] == 'P')){
 				if(globalArgs.splittcp == 1){
@@ -223,7 +224,10 @@ int splittcp(uint8_t *data, int len, uint32_t *mark, uint32_t index) {
 		return 0;
 
 	int sock = 0;
-	uint8_t newdata[len];
+	static uint8_t newdata[65536];
+
+	if (len <= 0 || len > (int)sizeof(newdata))
+		return 0;
 	memcpy(newdata, data, len);
 	struct iphdr *iphdr = (struct iphdr *)newdata;
 
@@ -246,7 +250,13 @@ int splittcp(uint8_t *data, int len, uint32_t *mark, uint32_t index) {
 	int len_payload = len-iphdrl-tcphdrl;
 	int newlen = len-iphdrl-tcphdrl;
 
+	if (tcphdrl < 20 || len_payload < 0 || allhdrl > len)
+		return 0;
+
 	if(filtersplit(iphdr, tcphdr, data + allhdrl, &newlen, mark) == 0) return 0;
+
+	if (newlen <= 0 || newlen > len_payload)
+		return 0;
 
 	iphdr->tot_len = htons(allhdrl+newlen);
 
@@ -265,7 +275,7 @@ int splittcp(uint8_t *data, int len, uint32_t *mark, uint32_t index) {
 		return 0;
 	}
 
-	if (setsockopt(sock, SOL_SOCKET, SO_MARK, mark, sizeof(mark)) == -1) {
+	if (setsockopt(sock, SOL_SOCKET, SO_MARK, mark, sizeof(*mark)) == -1) {
 	        perror("setsockopt not success mark");
 	}
 
@@ -364,6 +374,17 @@ static int cb(struct nfq_q_handle *qh, struct nfgenmsg *nfmsg,
 	int len = nfq_get_payload(nfa, &newdata);
 	int ret = 0;
 
+	if (len <= 0 || !newdata) {
+		if (ph)
+			return nfq_set_verdict(qh, ntohl(ph->packet_id), NF_ACCEPT, 0, NULL);
+		return 0;
+	}
+
+	/* Our own re-injected packets: accept without touching them, otherwise
+	 * the raw socket output re-enters the queue forever (packet storm). */
+	if (ph && globalArgs.mark && mark == globalArgs.mark)
+		return nfq_set_verdict(qh, ntohl(ph->packet_id), NF_ACCEPT, 0, NULL);
+
 
 
 	if(poll(globalArgs.if_fd, 1, 0)|| globalArgs.index == 0){
@@ -442,14 +463,14 @@ int changeuid(){
 	struct __user_cap_data_struct data = {0};
 	data.effective &= ~CAP_TO_MASK(CAP_IPC_LOCK);
 	data.permitted &= ~CAP_TO_MASK(CAP_IPC_LOCK);
-	if (capget(&hdr, &data) < 0){
+	if (syscall(SYS_capget, &hdr, &data) < 0){
     		printf("capset failed: %m");
 		return 1;
 	}
 	setuid(globalArgs.uid);
 	setgid(globalArgs.uid);
 
-        if (capset(&hdr, &data) < 0){
+        if (syscall(SYS_capset, &hdr, &data) < 0){
 	        printf("capset failed: %m");
 		return 1;
 	}
@@ -506,6 +527,7 @@ void display_usage(int status)
 
 int main(int argc, char **argv)
 {
+	setvbuf(stdout, NULL, _IOLBF, 0);
 
 	struct nfq_handle *h;
 	struct nfq_q_handle *qh;
@@ -524,14 +546,14 @@ int main(int argc, char **argv)
 	globalArgs.uid = 0;
 	globalArgs.sizepacket = 32768;
 
-	globalArgs.mark = 0;
+	globalArgs.mark = 0x10000064;
 
 	globalArgs.splittcp = 0;
 	globalArgs.splittcpsizepacket = 20;
 
 	globalArgs.countsyn = 15;
 	globalArgs.counthttp = 12;
-	globalArgs.countpacket = 40;
+	globalArgs.countpacket = 80;
 
 	globalArgs.rth.fd = -1;
 
@@ -729,6 +751,12 @@ int main(int argc, char **argv)
 		fprintf(stderr, "can't set packet_copy mode\n");
 		exit(1);
 	}
+
+	/* Fail-open: if the handler is gone or the queue overflows, accept the
+	 * packets instead of black-holing the whole network. */
+	nfq_set_queue_maxlen(qh, 1024);
+	if (nfq_set_queue_flags(qh, NFQA_CFG_F_FAIL_OPEN, NFQA_CFG_F_FAIL_OPEN) < 0)
+		printf("warning: could not enable queue fail-open\n");
 	if(globalArgs.uid){
 		if(changeuid()){
 			fprintf(stderr, "can't change uid\n");

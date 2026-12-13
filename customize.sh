@@ -1,90 +1,44 @@
 #!/sbin/sh
-  ui_print " "
-  ui_print " ******************************* "
-  ui_print " *    Magisk Module NFQTTL     * "
-  ui_print " *        Version 2.8          * "
-  ui_print " ******************************* "
-  ui_print " "
+# Nfqttl (fork) - installer
+# Solo instala el binario y limpia lo que haya dejado una version anterior.
+# El arranque (daemon + reglas + logs) lo hace service.sh -> supervisor.sh.
 
-  APP_ABI=$(getprop ro.product.cpu.abi)
-  ui_print " APP_ABI: $APP_ABI "
-  ui_print " unzip "
-  ui_print " "
+ui_print " "
+ui_print " ********************************** "
+ui_print " *    Nfqttl (fork) v3.0          * "
+ui_print " *  NFQUEUE seguro + logs         * "
+ui_print " ********************************** "
 
+APP_ABI=$(getprop ro.product.cpu.abi)
+ui_print " ABI: $APP_ABI"
+[ -n "$APP_ABI" ] || abort "ro.product.cpu.abi vacio"
+[ -f "$MODPATH/libs/$APP_ABI/nfqttl" ] || abort "Falta el binario para $APP_ABI"
 
+cp -af "$MODPATH/libs/$APP_ABI/nfqttl" "$MODPATH/nfqttl" || abort "No pude copiar el binario"
 
-  if [ -f "$MODPATH/libs/$APP_ABI/nfqttl" ]
-  then
-    ui_print " * Copying binary for $APP_ABI! "
-    cp -afv $MODPATH/libs/$APP_ABI/nfqttl $MODPATH/nfqttl
-    rm -rf $MODPATH/libs
-  else
-    abort " Binary file for $APP_ABI is missing! Abort installing! "
-  fi
+# Limpieza de restos de versiones anteriores (fuente, backups, libs).
+rm -rf "$MODPATH/libs" "$MODPATH/src" "$MODPATH/nfqttl.v2.8.bak"
 
+# Parar instancias/reglas viejas: la version 2.8 encolaba PREROUTING y podia
+# dejar reglas apuntando a una cola sin handler.
+pkill -9 nfqttl 2>/dev/null
+for t in iptables ip6tables; do
+    command -v $t >/dev/null 2>&1 || continue
+    for c in PREROUTING INPUT FORWARD OUTPUT POSTROUTING; do
+        while $t -t mangle -D "$c" -j nfqttli 2>/dev/null; do :; done
+        while $t -t mangle -D "$c" -j nfqttlo 2>/dev/null; do :; done
+    done
+    $t -t mangle -F nfqttli 2>/dev/null
+    $t -t mangle -X nfqttli 2>/dev/null
+    $t -t mangle -F nfqttlo 2>/dev/null
+    $t -t mangle -X nfqttlo 2>/dev/null
+done
 
-  pkill -9 nfqttl
-  cd $MODPATH
-  chmod 755 nfqttl
+set_perm "$MODPATH/nfqttl" 0 0 0755
+set_perm "$MODPATH/service.sh" 0 0 0755
+set_perm "$MODPATH/supervisor.sh" 0 0 0755
+mkdir -p /data/adb/nfqttl
 
-  ui_print " "
-  ui_print  " Running nfqttl "
-  ui_print " "
-
-  if ./nfqttl -d -s -u
-  then
-    ui_print " "
-    ui_print  " Running nfqttl success! "
-  else
-    ui_print " "
-    abort " Running nfqttl FAIL. Abort installing! "
-  fi
-
-  iptables -t mangle -D PREROUTING -j nfqttli
-  iptables -t mangle -D OUTPUT -j nfqttlo
-
-  iptables -t mangle -F nfqttli
-  iptables -t mangle -X nfqttli
-
-  iptables -t mangle -F nfqttlo
-  iptables -t mangle -X nfqttlo
-
-  ip6tables -t mangle -D PREROUTING -j nfqttli
-  ip6tables -t mangle -D POSTROUTING -j nfqttlo
-
-  ip6tables -t mangle -F nfqttli
-  ip6tables -t mangle -X nfqttli
-
-  ip6tables -t mangle -F nfqttlo
-  ip6tables -t mangle -X nfqttlo
-
-  ui_print " "
-  ui_print " Set rule iptables "
-  ui_print " "
-
-  if iptables -t mangle -N nfqttli &&\
-    iptables -t mangle -A nfqttli -j NFQUEUE --queue-num 6464 &&\
-    iptables -t mangle -N nfqttlo &&\
-    iptables -t mangle -A nfqttlo -j NFQUEUE --queue-num 6464 &&\
-    iptables -t mangle -A PREROUTING -j nfqttli &&\
-    iptables -t mangle -A OUTPUT -j nfqttlo &&\
-    ip6tables -t mangle -N nfqttli &&\
-    ip6tables -t mangle -A nfqttli -j NFQUEUE --queue-num 6464 &&\
-    ip6tables -t mangle -N nfqttlo &&\
-    ip6tables -t mangle -A nfqttlo -j NFQUEUE --queue-num 6464 &&\
-    ip6tables -t mangle -A PREROUTING -j nfqttli &&\
-    ip6tables -t mangle -A POSTROUTING -j nfqttlo
-  then
-    ui_print " Set rule iptables success! "
-  else
-    abort " Set rule iptables fail. Abort installing! "
-  fi
-
-
-  set_perm $MODPATH/nfqttl 0 0 0755
-  set_perm $MODPATH/service.sh 0 0 0755
-  ui_print " "
-  ui_print " ******************************* "
-  ui_print " *      Install Success!       * "
-  ui_print " ******************************* "
-  ui_print " "
+ui_print " "
+ui_print " Instalado. Reinicia para activar."
+ui_print " Logs: /data/adb/nfqttl/"

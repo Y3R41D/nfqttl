@@ -1,55 +1,63 @@
-# Nfqttl
+# Nfqttl (fork)
 
-* Nfqttl - module for modifying the ttl value in the packet header.
-* Sets the ttl value of 64 for the packet on the mobile data interface and sets the ttl value of 65 for the packet on the local interface (wifi, bluetooth).
-* Splitting the tcp packet into sequences.
-* For incoming packets, if ttl = 1, set to ttl 64.
-* IPv6 packets are dropped.
+* Módulo para modificar el TTL/seq de los paquetes en tethering.
+* TTL 64 en la interfaz de datos móviles, 65/66 en la interfaz local (wifi, bluetooth).
+* Parte secuencias TCP (anti-DPI / anti-detección de tethering).
+* Devuelve a TTL 64 los paquetes entrantes con TTL 1.
+* Los paquetes IPv6 de salida se descartan.
 
-## How to use
+> **Fork con fixes críticos.** La versión 2.8 podía tirar un **kernel panic**
+> (`kernel BUG at net/core/skbuff.c:2098`, `ip_forward` -> `skb_cow` ->
+> `pskb_expand_head`) al usar el hotspot, porque encolaba en
+> `mangle PREROUTING` paquetes que después había que reenviar.
+> Detalle completo en [RCA.md](RCA.md).
 
-* Download and install from storage in Magisk App the installing archive:
-[nfqttl2.1.2.zip](https://github.com/cyborg-one/nfqttl/releases/download/2.1.2/nfqttl2.1.2.zip).
-* Reboot.
-* When device boots, Magisk will start the module.
+## Cómo usar
 
-## How it work
+1. Instalar el zip desde el gestor de módulos (KernelSU / Magisk / APatch).
+2. Reiniciar.
+3. El módulo arranca solo (service.sh -> supervisor.sh).
 
-* The networking subsystem of the Linux kernel has a mechanism to pass network packets to the user
-application for processing (NetFilter Queue). Nfqttl receives packets, edits the ttl packet header fields and the checksum,
-and sends them back to the kernel.
+## Qué cambia respecto de 2.8
 
-## Compatibility
+* Tráfico **reenviado** encolado en `mangle FORWARD` (no en PREROUTING): el
+  veredicto no vuelve a entrar a `ip_forward()`, que es donde el kernel
+  hacía `BUG_ON(skb_shared)`.
+* `NFQUEUE --queue-bypass` + `NFQA_CFG_F_FAIL_OPEN`: si el handler muere,
+  la red sigue funcionando (antes se caía todo).
+* Arreglado el mark de `SO_MARK` (pasaba 8 bytes en vez de 4) y corte de
+  bucle para los paquetes reinyectados.
+* Chequeos de payload/bounds y buffer estático en vez de VLA.
+* **Logs persistentes** en `/data/adb/nfqttl/`:
+  * `module.log` — arranque, reglas, muertes y reinicios del handler.
+  * `nfqttl.out` — stdout/stderr del binario.
+  * `state.log` — snapshot cada 15 s (uptime, contadores, memoria, load).
+  * `dmesg.snap` — snapshot del dmesg cada 15 s.
+  * `panic-*` — dump de `/sys/fs/pstore` guardado en cada arranque nuevo.
+* Watchdog con kill-switch: si el handler muere >3 veces en 10 min, se vacían
+  las reglas para no dejar la red muerta.
 
-* Magisk 20.4+
-* Nfqueue
+## Compilar
 
-## Links
+El binario es aarch64 **static** (musl). Con zig, sin NDK:
 
-- [GitHub repository Magisk module](https://github.com/cyborg-one/nfqttl)
-- [GitHub repository source code](https://github.com/cyborg-one/nfqttl-src)
+```sh
+git clone https://github.com/Y3R41D/nfqttl-src ../nfqttl-src
+mise use -g zig
+./build.sh
+```
 
-## Changelog
+`build.sh` copia `src/nfqttl.c` al repo de fuentes, compila aarch64 static con
+zig y deja el binario en `libs/arm64-v8a/nfqttl`. El comando `zig cc` completo
+está en el script y en `BUILD.md` del [repo de fuentes](https://github.com/Y3R41D/nfqttl-src).
 
-v2.5
-* Add tcp sequence split.
+## Compatibilidad
 
-v2.6
-* The volume of the buffer is expanded.
+* KernelSU / Magisk / APatch (KernelSU probado).
+* Kernel con NFQUEUE, iptables legacy (sin `CONFIG_NF_TABLES` funciona).
+* Probado en moto g15 (lamu), Android 15, kernel 6.6.82 MTK.
 
-v2.7
-* Fixes.
+## Licencia
 
-v2.8
-* Update code.
-
-## Donate
-
-* https://www.buymeacoffee.com/cyborgone
-* Bitcoin: bc1qxmsn9qeptpa90sxejz8em4w5rvcggnmrvq34uh
-* Litecoin: ltc1qszqj7dfgqjn3pw7g7uw4yu7fc8ded9u3clyt9f
-* Toncoin: EQA9Ac781nf9_-BEF8yLfc4wwtrkqamB2jWkF8TpBodSyBKe
-
-## License
-
-[GNU GPLv3](https://github.com/cyborg-one/nfqttl/blob/master/LICENSE).
+[GNU GPLv3](LICENSE). Original: [cyborg-one/nfqttl](https://github.com/cyborg-one/nfqttl) y
+[cyborg-one/nfqttl-src](https://github.com/cyborg-one/nfqttl-src).

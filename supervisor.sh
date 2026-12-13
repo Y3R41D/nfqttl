@@ -1,0 +1,159 @@
+#!/sbin/sh
+# Nfqttl supervisor
+#
+# Why this layout:
+#   The original module queued ALL traffic in mangle PREROUTING. When the
+#   matching packet had to be forwarded (hotspot/tethering), the NFQUEUE
+#   verdict re-entered ip_forward(), which calls skb_cow() ->
+#   pskb_expand_head() -> BUG_ON(skb_shared) and panics the kernel
+#   (net/core/skbuff.c:2098). See RCA.md.
+#
+#   Forwarded traffic is therefore queued in FORWARD (after ip_forward's
+#   TTL decrement, so the rewrite still works) and PREROUTING only gets
+#   packets addressed to this device (--dst-type LOCAL), which are never
+#   forwarded and can never hit that path.
+#
+# Also: everything is logged to /data/adb/nfqttl and the panic dump is
+# preserved on every boot, so a future reboot leaves evidence behind.
+
+MODDIR=${0%/*}
+LOGDIR=/data/adb/nfqttl
+QNUM=${NFQTTL_QUEUE:-6464}
+ARGS=${NFQTTL_ARGS:--s -u}
+LOG=$LOGDIR/module.log
+OUT=$LOGDIR/nfqttl.out
+STATE=$LOGDIR/state.log
+MAXLOG=2097152
+MAX_RESTARTS=3
+RESTART_WINDOW=600
+
+mkdir -p "$LOGDIR"
+
+log() { echo "$(date '+%F %T') $*" >> "$LOG"; }
+
+rotate() { # file maxsize
+    [ -f "$1" ] || return 0
+    s=$(wc -c < "$1" 2>/dev/null || echo 0)
+    [ "${s:-0}" -gt "$2" ] && mv -f "$1" "$1.1"
+}
+
+save_pstore() {
+    [ -d /sys/fs/pstore ] || return 0
+    stamp=""
+    for f in /sys/fs/pstore/*; do
+        [ -f "$f" ] || continue
+        case "$f" in
+            */console-ramoops*|*/dmesg-ramoops*) ;;
+            *) continue ;;
+        esac
+        s=$(stat -c '%s %Y' "$f" 2>/dev/null)
+        [ -z "$s" ] && continue
+        stamp="$stamp $s"
+        old=$(cat "$LOGDIR/.pstore.stamp" 2>/dev/null)
+        case "$old" in
+            *"$s"*) continue ;;
+        esac
+        dst="$LOGDIR/panic-$(date +%F-%H%M%S)-$(basename "$f")"
+        cp -f "$f" "$dst" 2>/dev/null && log "pstore saved: $dst"
+    done
+    [ -n "$stamp" ] && echo "$stamp" > "$LOGDIR/.pstore.stamp"
+    return 0
+}
+
+flush_rules() {
+    for t in iptables ip6tables; do
+        command -v $t >/dev/null 2>&1 || continue
+        for c in PREROUTING INPUT FORWARD OUTPUT POSTROUTING; do
+            while $t -t mangle -D "$c" -j nfqttli 2>/dev/null; do :; done
+            while $t -t mangle -D "$c" -j nfqttlo 2>/dev/null; do :; done
+        done
+        $t -t mangle -F nfqttli 2>/dev/null
+        $t -t mangle -X nfqttli 2>/dev/null
+        $t -t mangle -F nfqttlo 2>/dev/null
+        $t -t mangle -X nfqttlo 2>/dev/null
+    done
+}
+
+nfq_target() { # tool chain
+    $1 -t mangle -A "$2" -j NFQUEUE --queue-num "$QNUM" --queue-bypass 2>/dev/null && return 0
+    $1 -t mangle -A "$2" -j NFQUEUE --queue-num "$QNUM" 2>/dev/null
+}
+
+apply_rules() {
+    flush_rules
+    for t in iptables ip6tables; do
+        command -v $t >/dev/null 2>&1 || { log "rules: $t not found"; continue; }
+        $t -t mangle -N nfqttli 2>/dev/null || { log "rules: cannot create nfqttli ($t)"; continue; }
+        $t -t mangle -N nfqttlo 2>/dev/null
+        nfq_target $t nfqttli
+        nfq_target $t nfqttlo
+
+        # Forwarded traffic: FORWARD hook. The verdict resumes after
+        # ip_forward(), so skb_cow()/pskb_expand_head() is never reached.
+        $t -t mangle -A FORWARD -j nfqttli || log "rules: FORWARD failed ($t)"
+        # Locally generated traffic.
+        $t -t mangle -A OUTPUT -j nfqttlo || log "rules: OUTPUT failed ($t)"
+        # Locally *destined* traffic only (never forwarded -> safe).
+        $t -t mangle -A PREROUTING -m addrtype --dst-type LOCAL -j nfqttli 2>/dev/null \
+            || log "rules: PREROUTING/addrtype skipped ($t)"
+    done
+    log "rules applied (queue $QNUM)"
+}
+
+start_daemon() {
+    rotate "$OUT" "$MAXLOG"
+    log "starting: nfqttl $ARGS"
+    setsid sh -c "exec $MODDIR/nfqttl $ARGS >>'$OUT' 2>&1" >/dev/null 2>&1 &
+    sleep 2
+    pid=$(pidof nfqttl)
+    if [ -n "$pid" ]; then
+        log "nfqttl running pid=$pid"
+        return 0
+    fi
+    log "nfqttl FAILED to start"
+    return 1
+}
+
+snapshot() {
+    {
+        echo "### $(date '+%F %T') uptime=$(cut -d. -f1 /proc/uptime)"
+        echo "nfqttl: $(pidof nfqttl)"
+        echo "iptables:"
+        iptables -t mangle -L nfqttli -n -v 2>/dev/null | tail -2
+        iptables -t mangle -L nfqttlo -n -v 2>/dev/null | tail -2
+        echo "mem: $(grep -E 'MemFree|MemAvailable' /proc/meminfo | tr '\n' ' ')"
+        echo "load: $(cat /proc/loadavg)"
+    } > "$STATE.tmp" 2>&1 && mv -f "$STATE.tmp" "$STATE"
+    dmesg 2>/dev/null | tail -n 2000 > "$LOGDIR/dmesg.snap.tmp" 2>/dev/null \
+        && mv -f "$LOGDIR/dmesg.snap.tmp" "$LOGDIR/dmesg.snap"
+}
+
+save_pstore
+log "=== boot: reason=$(getprop ro.boot.bootreason) kernel=$(uname -r) args='$ARGS' ==="
+
+pkill -9 nfqttl 2>/dev/null
+flush_rules
+start_daemon || { log "abort: daemon not running, rules NOT applied"; exit 1; }
+apply_rules
+
+restarts=0
+window=$(date +%s)
+while :; do
+    sleep 15
+    snapshot
+    if ! pidof nfqttl >/dev/null 2>&1; then
+        now=$(date +%s)
+        if [ $((now - window)) -gt $RESTART_WINDOW ]; then
+            restarts=0
+            window=$now
+        fi
+        restarts=$((restarts + 1))
+        log "nfqttl died (restart $restarts/$MAX_RESTARTS)"
+        if [ "$restarts" -gt "$MAX_RESTARTS" ]; then
+            log "KILLSWITCH: too many restarts, flushing rules (network stays usable)"
+            flush_rules
+            exit 0
+        fi
+        start_daemon && apply_rules
+    fi
+done

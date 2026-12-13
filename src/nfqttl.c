@@ -765,14 +765,12 @@ int main(int argc, char **argv)
 		exit(1);
 	}
 
-	/* Copy at most sizepacket bytes per packet (default 32 KB) instead of
-	 * 0xffff. Together with NFQA_CFG_F_GSO the kernel stops reassembling
-	 * GSO skbs just to copy them to userspace, which is where most of the
-	 * per-packet cost went. Anything bigger than the range arrives
-	 * truncated and is accepted untouched in the callback. */
-	uint16_t copy_range = globalArgs.sizepacket > 0xffff ? 0xffff : (uint16_t)globalArgs.sizepacket;
-	printf("setting copy_packet mode (range %u bytes)\n", copy_range);
-	if (nfq_set_mode(qh, NFQNL_COPY_PACKET, copy_range) < 0) {
+	/* Copy the whole packet (0xffff). A shorter range truncates large
+	 * GSO skbs, and re-injecting a truncated copy made the kernel die in
+	 * the same skb path as the original panic on this device. The extra
+	 * copy cost is not worth the risk until the GSO path is understood. */
+	printf("setting copy_packet mode\n");
+	if (nfq_set_mode(qh, NFQNL_COPY_PACKET, 0xffff) < 0) {
 		fprintf(stderr, "can't set packet_copy mode\n");
 		exit(1);
 	}
@@ -780,9 +778,13 @@ int main(int argc, char **argv)
 	/* Fail-open: if the handler is gone or the queue overflows, accept the
 	 * packets instead of black-holing the whole network. */
 	nfq_set_queue_maxlen(qh, 1024);
-	if (nfq_set_queue_flags(qh, NFQA_CFG_F_FAIL_OPEN | NFQA_CFG_F_GSO,
-				NFQA_CFG_F_FAIL_OPEN | NFQA_CFG_F_GSO) < 0)
-		printf("warning: could not enable queue fail-open/GSO\n");
+	/* NFQA_CFG_F_GSO is deliberately NOT set: it hands unsegmented GSO
+	 * skbs to userspace, and a verdict that replaces the payload of such
+	 * an skb goes through the same skb_cow/pskb_expand_head path that
+	 * panicked this kernel. Segmenting in the kernel is cheaper than a
+	 * reboot. */
+	if (nfq_set_queue_flags(qh, NFQA_CFG_F_FAIL_OPEN, NFQA_CFG_F_FAIL_OPEN) < 0)
+		printf("warning: could not enable queue fail-open\n");
 	if(globalArgs.uid){
 		if(changeuid()){
 			fprintf(stderr, "can't change uid\n");

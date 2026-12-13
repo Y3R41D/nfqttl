@@ -5,7 +5,7 @@
 
 ui_print " "
 ui_print " ********************************** "
-ui_print " *    Nfqttl (fork) v3.1.1        * "
+ui_print " *    Nfqttl (fork) v3.2          * "
 ui_print " *  NFQUEUE seguro + config       * "
 ui_print " ********************************** "
 

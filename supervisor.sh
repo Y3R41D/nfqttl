@@ -20,6 +20,17 @@ MODDIR=${0%/*}
 LOGDIR=/data/adb/nfqttl
 QNUM=${NFQTTL_QUEUE:-6464}
 ARGS=${NFQTTL_ARGS:--s -u}
+
+# The OUTPUT queue only exists to split the phone's own TCP connections: the
+# TTL of locally generated traffic plays no part in tethering detection. In
+# testing that queue carried ~98% of all packets (29.5k vs 667 forwarded in
+# 13 min), so it is pure overhead when the split is disabled.
+SPLIT=0
+for a in $ARGS; do
+    case "$a" in
+        -s*|--split-tcp*) SPLIT=1 ;;
+    esac
+done
 LOG=$LOGDIR/module.log
 OUT=$LOGDIR/nfqttl.out
 STATE=$LOGDIR/state.log
@@ -91,8 +102,12 @@ apply_rules() {
         # Forwarded traffic: FORWARD hook. The verdict resumes after
         # ip_forward(), so skb_cow()/pskb_expand_head() is never reached.
         $t -t mangle -A FORWARD -j nfqttli || log "rules: FORWARD failed ($t)"
-        # Locally generated traffic.
-        $t -t mangle -A OUTPUT -j nfqttlo || log "rules: OUTPUT failed ($t)"
+        # Locally generated traffic: only worth queueing for the TCP split.
+        if [ "$SPLIT" -eq 1 ]; then
+            $t -t mangle -A OUTPUT -j nfqttlo || log "rules: OUTPUT failed ($t)"
+        else
+            log "rules: OUTPUT queue skipped, split disabled ($t)"
+        fi
         # Locally *destined* traffic only (never forwarded -> safe).
         $t -t mangle -A PREROUTING -m addrtype --dst-type LOCAL -j nfqttli 2>/dev/null \
             || log "rules: PREROUTING/addrtype skipped ($t)"

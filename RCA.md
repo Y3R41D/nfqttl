@@ -75,6 +75,25 @@ tráfico reenviado, ese camino no se ejecuta.
 - `capget/capset` vía `syscall()` (compatible con musl/static).
 - stdout line-buffered: los logs llegan al archivo antes de un panic.
 
+## Segundo incidente: GSO (v3.1, descartado)
+
+En v3.1 se probó a limitar la copia a 32 KB y activar `NFQA_CFG_F_GSO` para
+bajar CPU. El teléfono se **colgó** (no panic: el pstore quedó en cero y hubo
+que apagarlo a la fuerza). El riesgo concreto: con GSO el kernel entrega skbs
+sin segmentar y la copia los trunca; un paquete GSO de exactamente el tamaño
+del límite no lo detecta el chequeo `len > sizepacket`, así que se
+reinyectaba **truncado** por el mismo camino de skb que ya había hecho panic.
+
+Se revirtió (copia completa `0xffff`, sin GSO) y se agregó un invariante:
+si `iphdr->tot_len` (o `ip6_plen + 40`) dice más bytes de los que llegaron,
+el paquete se acepta **sin tocarlo**. Es decir, cualquier truncamiento futuro
+falla de forma segura.
+
+Además, `service.sh` ahora espera a `sys.boot_completed=1`: un fallo del
+módulo no puede parecer un bootloop (los gestores desactivan el módulo
+después de varios arranques fallidos) y no compite con netd por el lock de
+xtables durante el arranque.
+
 ## Logs persistentes
 
 `service.sh` lanza `supervisor.sh`, que:

@@ -43,6 +43,14 @@ archivo para pruebas puntuales.
   hacía `BUG_ON(skb_shared)`.
 * `NFQUEUE --queue-bypass` + `NFQA_CFG_F_FAIL_OPEN`: si el handler muere,
   la red sigue funcionando (antes se caía todo).
+* **PREROUTING no se engancha nunca** y no se usa GSO: los dos son caminos
+  que reinyectan paquetes antes de `ip_forward()`/`skb_cow()`, que es
+  justo donde este kernel hace `BUG_ON(skb_shared)`.
+* Si un paquete llega truncado (`tot_len` mayor que lo recibido) se acepta
+  sin tocarlo.
+* `service.sh` espera a que Android termine de arrancar
+  (`sys.boot_completed`): un fallo del módulo no puede confundirse con un
+  bootloop.
 * Arreglado el mark de `SO_MARK` (pasaba 8 bytes en vez de 4) y corte de
   bucle para los paquetes reinyectados.
 * Chequeos de payload/bounds y buffer estático en vez de VLA.

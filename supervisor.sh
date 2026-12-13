@@ -1,4 +1,4 @@
-#!/sbin/sh
+#!/system/bin/sh
 # Nfqttl supervisor
 #
 # Why this layout:
@@ -87,6 +87,34 @@ else
 fi
 
 log() { echo "$(date '+%F %T') $*" >> "$LOG"; }
+
+# pidof is toybox on stock Android and busybox under some managers; keep a
+# fallback so the watchdog works on both.
+daemon_pid() {
+    pidof nfqttl 2>/dev/null || ps -A -o PID,NAME 2>/dev/null | awk '$2=="nfqttl"{print $1; exit}'
+}
+
+# Android 10+ can offload tethering: forwarded packets are then handled
+# outside netfilter, the FORWARD queue never sees them and the TTL is not
+# rewritten (silently). The module is pointless with offload on, so disable
+# it while installed and remember the original value for uninstall.sh.
+set_offload() {
+    command -v settings >/dev/null 2>&1 || {
+        log "offload: 'settings' not found, cannot check tethering offload"
+        return 0
+    }
+    cur=$(settings get global tether_offload_disabled 2>/dev/null)
+    if [ "$cur" = "1" ]; then
+        log "offload: tethering offload already disabled"
+        return 0
+    fi
+    [ -f "$LOGDIR/.offload.orig" ] || echo "${cur:-null}" > "$LOGDIR/.offload.orig"
+    if settings put global tether_offload_disabled 1 2>/dev/null; then
+        log "offload: tether_offload_disabled=1 (was ${cur:-null})"
+    else
+        log "offload: WARNING could not set tether_offload_disabled"
+    fi
+}
 
 rotate() { # file maxsize
     [ -f "$1" ] || return 0
@@ -196,7 +224,7 @@ start_daemon() {
     log "starting: nfqttl $ARGS"
     setsid sh -c "exec $MODDIR/nfqttl $ARGS >>'$OUT' 2>&1" >/dev/null 2>&1 &
     sleep 2
-    pid=$(pidof nfqttl)
+    pid=$(daemon_pid)
     if [ -n "$pid" ]; then
         log "nfqttl running pid=$pid"
         return 0
@@ -208,7 +236,7 @@ start_daemon() {
 snapshot() {
     {
         echo "### $(date '+%F %T') uptime=$(cut -d. -f1 /proc/uptime)"
-        echo "nfqttl: $(pidof nfqttl)"
+        echo "nfqttl: $(daemon_pid)"
         echo "iptables:"
         iptables -w 5 -t mangle -L nfqttli -n -v 2>/dev/null | tail -2
         iptables -w 5 -t mangle -L nfqttlo -n -v 2>/dev/null | tail -2
@@ -223,6 +251,11 @@ save_pstore
 echo $$ > "$LOGDIR/supervisor.pid"
 log "=== boot: reason=$(getprop ro.boot.bootreason) kernel=$(uname -r) args='$ARGS' ==="
 log "config: ttl=$T_TTL ttllan=$T_TLLAN split=$SPLIT queue=$QNUM iface=${WAN_FORCE:-auto}"
+log "env: android=$(getprop ro.build.version.release) sdk=$(getprop ro.build.version.sdk) abi=$(getprop ro.product.cpu.abi) iptables=$(iptables --version 2>/dev/null)"
+case "$(iptables --version 2>/dev/null)" in
+    *nf_tables*) log "WARNING: iptables backend is nftables; NFQUEUE on that backend is untested" ;;
+esac
+set_offload
 
 pkill -9 nfqttl 2>/dev/null
 flush_rules
@@ -248,7 +281,7 @@ while :; do
         log "WAN changed: '$WAN' -> '$cur', reapplying rules"
         apply_rules
     fi
-    if ! pidof nfqttl >/dev/null 2>&1; then
+    if ! daemon_pid >/dev/null 2>&1; then
         now=$(date +%s)
         if [ $((now - window)) -gt $RESTART_WINDOW ]; then
             restarts=0

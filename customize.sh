@@ -1,4 +1,4 @@
-#!/sbin/sh
+#!/system/bin/sh
 # Nfqttl (fork) - installer
 # Solo instala el binario y limpia lo que haya dejado una version anterior.
 # El arranque (daemon + reglas + logs) lo hace service.sh -> supervisor.sh.

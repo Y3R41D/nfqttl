@@ -75,9 +75,19 @@ está en el script y en `BUILD.md` del [repo de fuentes](https://github.com/Y3R4
 
 ## Compatibilidad
 
-* KernelSU / Magisk / APatch (KernelSU probado).
-* Kernel con NFQUEUE, iptables legacy (sin `CONFIG_NF_TABLES` funciona).
-* Probado en moto g15 (lamu), Android 15, kernel 6.6.82 MTK.
+* KernelSU / Magisk / APatch (KernelSU probado). Los scripts usan
+  `#!/system/bin/sh` y no dependen de `/sbin/sh`, que no existe en Android
+  reciente.
+* Android 10+ **offload de tethering**: el módulo pone
+  `tether_offload_disabled=1` al arrancar (si está en 0 los paquetes
+  reenviados pueden saltarse netfilter y el TTL no se reescribe, en silencio).
+  `uninstall.sh` restaura el valor original.
+* Kernel con NFQUEUE. iptables **legacy** es el camino probado; si el backend
+  es nftables el módulo lo avisa en `module.log` (sin probar).
+* Detección de la interfaz WAN con `ip route get` (funciona con `ccmni*`,
+  `rmnet*`, `wwan*`, `v4-*`/CLAT y USB), no con el nombre hardcodeado.
+* Probado en moto g15 (lamu), **Android 15 / SDK 35**, kernel 6.6.82 MTK,
+  iptables 1.8.10 legacy.
 
 ## Licencia
 

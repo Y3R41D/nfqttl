@@ -1,4 +1,4 @@
-#!/sbin/sh
+#!/system/bin/sh
 # Boton "Accion" del gestor de modulos (KernelSU/Magisk): estado y logs.
 # Solo lee; no toca reglas ni reinicia nada.
 MODDIR=${0%/*}

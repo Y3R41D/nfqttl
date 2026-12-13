@@ -1,4 +1,4 @@
-#!/sbin/sh
+#!/system/bin/sh
 # Se ejecuta al desinstalar. La red tiene que quedar usable: el supervisor no
 # debe volver a levantar el daemon y no deben quedar saltos a una cola sin
 # handler. Los logs se conservan en /data/adb/nfqttl.
@@ -36,5 +36,16 @@ for t in iptables ip6tables; do
     $t -w 5 -t mangle -F nfqttlo 2>/dev/null
     $t -w 5 -t mangle -X nfqttlo 2>/dev/null
 done
+
+# Restaurar el offload de tethering si lo cambiamos nosotros.
+if [ -f "$LOGDIR/.offload.orig" ]; then
+    orig=$(cat "$LOGDIR/.offload.orig" 2>/dev/null)
+    if [ -z "$orig" ] || [ "$orig" = "null" ]; then
+        settings delete global tether_offload_disabled 2>/dev/null
+    else
+        settings put global tether_offload_disabled "$orig" 2>/dev/null
+    fi
+    rm -f "$LOGDIR/.offload.orig"
+fi
 
 echo "nfqttl: daemon y reglas eliminados (logs en $LOGDIR)"

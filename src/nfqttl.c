@@ -414,7 +414,13 @@ static int cb(struct nfq_q_handle *qh, struct nfgenmsg *nfmsg,
                 } else if(globalArgs.index){
 			if(ntohs(ph->hw_protocol) == 0x0800){
 				struct iphdr *iphdr = (struct iphdr *) newdata;
-				if(iin){
+				/* Defensive: never rewrite a packet we only have part of.
+				 * tot_len is what the packet claims to be, len is what the
+				 * kernel actually handed us. Re-injecting a truncated
+				 * packet is what kills this kernel. */
+				if(len < (int)sizeof(struct iphdr) || ntohs(iphdr->tot_len) > len){
+					ret = nfq_set_verdict(qh, id, NF_ACCEPT, 0, NULL);
+				}else if(iin){
 					if (iin == globalArgs.index){
 						if(iphdr->ttl == 1 && globalArgs.ttl == globalArgs.ttlwan){
 		    					iphdr->ttl = globalArgs.ttl;
@@ -449,7 +455,8 @@ static int cb(struct nfq_q_handle *qh, struct nfgenmsg *nfmsg,
 				 * rewritten in place. Dropping outgoing v6 (what v2.8
 				 * did) leaves every client without internet on v6-only
 				 * carriers. Mirror the IPv4 logic instead. */
-				if(len < (int)sizeof(struct ip6_hdr)){
+				if(len < (int)sizeof(struct ip6_hdr) ||
+				   (ip6hdr->ip6_plen && ntohs(ip6hdr->ip6_plen) + (int)sizeof(struct ip6_hdr) > len)){
 					ret = nfq_set_verdict(qh, id, NF_ACCEPT, 0, NULL);
 				}else if(iin){
 					if(iin == globalArgs.index){

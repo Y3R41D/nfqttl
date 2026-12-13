@@ -71,13 +71,34 @@ save_pstore() {
     return 0
 }
 
+del_jumps() { # tool: drop every jump to our chains, whatever its match
+    tt=$1
+    for c in PREROUTING INPUT FORWARD OUTPUT POSTROUTING; do
+        $tt -t mangle -S "$c" 2>/dev/null | while read -r l; do
+            case "$l" in
+                "-A $c "*nfqttli*|"-A $c "*nfqttlo*)
+                    $tt -t mangle -D ${l#-A } 2>/dev/null
+                    ;;
+            esac
+        done
+    done
+}
+
+wan_iface() {
+    # Android keeps the default route in a per-network table, so "ip route
+    # show default" is not reliable there: ask the routing stack which device
+    # a real destination would use instead.
+    w=""
+    [ -n "$WAN_FORCE" ] && w=$WAN_FORCE
+    [ -n "$w" ] || w=$(ip route get 8.8.8.8 2>/dev/null | sed -n 's/.* dev \([^ ]*\).*/\1/p')
+    [ -n "$w" ] || w=$(ip route show default 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="dev"){print $(i+1); exit}}')
+    echo "$w"
+}
+
 flush_rules() {
     for t in iptables ip6tables; do
         command -v $t >/dev/null 2>&1 || continue
-        for c in PREROUTING INPUT FORWARD OUTPUT POSTROUTING; do
-            while $t -t mangle -D "$c" -j nfqttli 2>/dev/null; do :; done
-            while $t -t mangle -D "$c" -j nfqttlo 2>/dev/null; do :; done
-        done
+        del_jumps $t
         $t -t mangle -F nfqttli 2>/dev/null
         $t -t mangle -X nfqttli 2>/dev/null
         $t -t mangle -F nfqttlo 2>/dev/null
@@ -92,6 +113,7 @@ nfq_target() { # tool chain
 
 apply_rules() {
     flush_rules
+    WAN=$(wan_iface)
     for t in iptables ip6tables; do
         command -v $t >/dev/null 2>&1 || { log "rules: $t not found"; continue; }
         $t -t mangle -N nfqttli 2>/dev/null || { log "rules: cannot create nfqttli ($t)"; continue; }
@@ -101,7 +123,15 @@ apply_rules() {
 
         # Forwarded traffic: FORWARD hook. The verdict resumes after
         # ip_forward(), so skb_cow()/pskb_expand_head() is never reached.
-        $t -t mangle -A FORWARD -j nfqttli || log "rules: FORWARD failed ($t)"
+        # Only traffic that leaves or arrives through the WAN needs the
+        # rewrite; LAN<->LAN forwarding is left alone.
+        if [ -n "$WAN" ]; then
+            $t -t mangle -A FORWARD -o "$WAN" -j nfqttli || log "rules: FORWARD -o $WAN failed ($t)"
+            $t -t mangle -A FORWARD -i "$WAN" -j nfqttli || log "rules: FORWARD -i $WAN failed ($t)"
+        else
+            $t -t mangle -A FORWARD -j nfqttli || log "rules: FORWARD failed ($t)"
+            log "rules: no WAN route yet, FORWARD unrestricted ($t)"
+        fi
         # Locally generated traffic: only worth queueing for the TCP split.
         if [ "$SPLIT" -eq 1 ]; then
             $t -t mangle -A OUTPUT -j nfqttlo || log "rules: OUTPUT failed ($t)"
@@ -151,11 +181,20 @@ flush_rules
 start_daemon || { log "abort: daemon not running, rules NOT applied"; exit 1; }
 apply_rules
 
+# WAN device detected by the last apply_rules (mobile data can come up
+# after the module starts, or switch between ccmni0/usb/wlan).
+WAN=
+
 restarts=0
 window=$(date +%s)
 while :; do
     sleep 15
     snapshot
+    cur=$(wan_iface)
+    if [ "$cur" != "$WAN" ]; then
+        log "WAN changed: '$WAN' -> '$cur', reapplying rules"
+        apply_rules
+    fi
     if ! pidof nfqttl >/dev/null 2>&1; then
         now=$(date +%s)
         if [ $((now - window)) -gt $RESTART_WINDOW ]; then

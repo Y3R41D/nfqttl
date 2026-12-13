@@ -445,9 +445,28 @@ static int cb(struct nfq_q_handle *qh, struct nfgenmsg *nfmsg,
 				}else ret = nfq_set_verdict(qh, id, NF_ACCEPT, 0, NULL);
 			}else if(ntohs(ph->hw_protocol) == 0x86dd){
 				struct ip6_hdr *ip6hdr = (struct ip6_hdr *) newdata;
-				if(iout == globalArgs.index && ip6hdr->ip6_hops != globalArgs.ttl){
-					ret = nfq_set_verdict(qh, id, NF_DROP, 0, NULL);
-				}else ret = nfq_set_verdict(qh, id, NF_ACCEPT, len, newdata);
+				/* IPv6 has no header checksum, so the hop limit can be
+				 * rewritten in place. Dropping outgoing v6 (what v2.8
+				 * did) leaves every client without internet on v6-only
+				 * carriers. Mirror the IPv4 logic instead. */
+				if(len < (int)sizeof(struct ip6_hdr)){
+					ret = nfq_set_verdict(qh, id, NF_ACCEPT, 0, NULL);
+				}else if(iin){
+					if(iin == globalArgs.index){
+						if(ip6hdr->ip6_hops == 1 && globalArgs.ttl == globalArgs.ttlwan){
+							ip6hdr->ip6_hops = globalArgs.ttl;
+							ret = nfq_set_verdict(qh, id, NF_ACCEPT, len, newdata);
+						}else ret = nfq_set_verdict(qh, id, NF_ACCEPT, 0, NULL);
+					}else if(ip6hdr->ip6_hops == globalArgs.ttlwan || ip6hdr->ip6_hops == 128){
+						ip6hdr->ip6_hops = globalArgs.ttl == globalArgs.ttllan ? 66 : globalArgs.ttllan;
+						ret = nfq_set_verdict(qh, id, NF_ACCEPT, len, newdata);
+					}else ret = nfq_set_verdict(qh, id, NF_ACCEPT, 0, NULL);
+				}else if(iout == globalArgs.index){
+					if(ip6hdr->ip6_hops == globalArgs.ttlwan){
+						ip6hdr->ip6_hops = globalArgs.ttl;
+						ret = nfq_set_verdict(qh, id, NF_ACCEPT, len, newdata);
+					}else ret = nfq_set_verdict2(qh, id, NF_ACCEPT, mark, 0, NULL);
+				}else ret = nfq_set_verdict(qh, id, NF_ACCEPT, 0, NULL);
 			}else ret = nfq_set_verdict(qh, id, NF_ACCEPT, 0, NULL);
 		}else ret = nfq_set_verdict(qh, id, NF_ACCEPT, 0, NULL);
 	}

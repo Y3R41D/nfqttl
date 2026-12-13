@@ -4,7 +4,8 @@
 * TTL 64 en la interfaz de datos móviles, 65/66 en la interfaz local (wifi, bluetooth).
 * Parte secuencias TCP (anti-DPI / anti-detección de tethering).
 * Devuelve a TTL 64 los paquetes entrantes con TTL 1.
-* Los paquetes IPv6 de salida se descartan.
+* IPv6: reescribe el hop-limit igual que IPv4 (en 2.8 el IPv6 de salida se
+  descartaba, lo que dejaba sin internet a los clientes en operadores v6-only).
 
 > **Fork con fixes críticos.** La versión 2.8 podía tirar un **kernel panic**
 > (`kernel BUG at net/core/skbuff.c:2098`, `ip_forward` -> `skb_cow` ->

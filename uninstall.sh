@@ -1,0 +1,40 @@
+#!/sbin/sh
+# Se ejecuta al desinstalar. La red tiene que quedar usable: el supervisor no
+# debe volver a levantar el daemon y no deben quedar saltos a una cola sin
+# handler. Los logs se conservan en /data/adb/nfqttl.
+MODDIR=${0%/*}
+LOGDIR=/data/adb/nfqttl
+
+mkdir -p "$LOGDIR"
+: > "$LOGDIR/.disable"
+
+# PID guardado por el supervisor (y pkill -f como respaldo).
+[ -f "$LOGDIR/supervisor.pid" ] && kill -9 "$(cat "$LOGDIR/supervisor.pid")" 2>/dev/null
+pkill -9 -f "$MODDIR/supervisor.sh" 2>/dev/null
+pkill -9 -f supervisor.sh 2>/dev/null
+pkill -9 nfqttl 2>/dev/null
+sleep 1
+
+del_jumps() { # tool
+    tt=$1
+    for c in PREROUTING INPUT FORWARD OUTPUT POSTROUTING; do
+        $tt -w 5 -t mangle -S "$c" 2>/dev/null | while read -r l; do
+            case "$l" in
+                "-A $c "*nfqttli*|"-A $c "*nfqttlo*)
+                    $tt -w 5 -t mangle -D ${l#-A } 2>/dev/null
+                    ;;
+            esac
+        done
+    done
+}
+
+for t in iptables ip6tables; do
+    command -v $t >/dev/null 2>&1 || continue
+    del_jumps $t
+    $t -w 5 -t mangle -F nfqttli 2>/dev/null
+    $t -w 5 -t mangle -X nfqttli 2>/dev/null
+    $t -w 5 -t mangle -F nfqttlo 2>/dev/null
+    $t -w 5 -t mangle -X nfqttlo 2>/dev/null
+done
+
+echo "nfqttl: daemon y reglas eliminados (logs en $LOGDIR)"

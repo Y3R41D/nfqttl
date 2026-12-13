@@ -54,6 +54,10 @@ archivo para pruebas puntuales.
   * `panic-*` — dump de `/sys/fs/pstore` guardado en cada arranque nuevo.
 * Watchdog con kill-switch: si el handler muere >3 veces en 10 min, se vacían
   las reglas para no dejar la red muerta.
+* **Acción** en el gestor (`action.sh`): muestra estado, config, reglas y los
+  últimos logs sin tocar nada.
+* `uninstall.sh`: al desinstalar mata el supervisor (para que no reviva el
+  daemon) y borra las reglas; los logs quedan en `/data/adb/nfqttl/`.
 
 ## Compilar
 

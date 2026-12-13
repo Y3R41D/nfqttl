@@ -220,6 +220,7 @@ snapshot() {
 }
 
 save_pstore
+echo $$ > "$LOGDIR/supervisor.pid"
 log "=== boot: reason=$(getprop ro.boot.bootreason) kernel=$(uname -r) args='$ARGS' ==="
 log "config: ttl=$T_TTL ttllan=$T_TLLAN split=$SPLIT queue=$QNUM iface=${WAN_FORCE:-auto}"
 
@@ -236,6 +237,11 @@ restarts=0
 window=$(date +%s)
 while :; do
     sleep 15
+    if [ -f "$LOGDIR/.disable" ]; then
+        log "disable flag found, flushing rules and exiting"
+        flush_rules
+        exit 0
+    fi
     snapshot
     cur=$(wan_iface)
     if [ "$cur" != "$WAN" ]; then

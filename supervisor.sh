@@ -74,10 +74,10 @@ save_pstore() {
 del_jumps() { # tool: drop every jump to our chains, whatever its match
     tt=$1
     for c in PREROUTING INPUT FORWARD OUTPUT POSTROUTING; do
-        $tt -t mangle -S "$c" 2>/dev/null | while read -r l; do
+        $tt -w 5 -t mangle -S "$c" 2>/dev/null | while read -r l; do
             case "$l" in
                 "-A $c "*nfqttli*|"-A $c "*nfqttlo*)
-                    $tt -t mangle -D ${l#-A } 2>/dev/null
+                    $tt -w 5 -t mangle -D ${l#-A } 2>/dev/null
                     ;;
             esac
         done
@@ -99,16 +99,16 @@ flush_rules() {
     for t in iptables ip6tables; do
         command -v $t >/dev/null 2>&1 || continue
         del_jumps $t
-        $t -t mangle -F nfqttli 2>/dev/null
-        $t -t mangle -X nfqttli 2>/dev/null
-        $t -t mangle -F nfqttlo 2>/dev/null
-        $t -t mangle -X nfqttlo 2>/dev/null
+        $t -w 5 -t mangle -F nfqttli 2>/dev/null
+        $t -w 5 -t mangle -X nfqttli 2>/dev/null
+        $t -w 5 -t mangle -F nfqttlo 2>/dev/null
+        $t -w 5 -t mangle -X nfqttlo 2>/dev/null
     done
 }
 
 nfq_target() { # tool chain
-    $1 -t mangle -A "$2" -j NFQUEUE --queue-num "$QNUM" --queue-bypass 2>/dev/null && return 0
-    $1 -t mangle -A "$2" -j NFQUEUE --queue-num "$QNUM" 2>/dev/null
+    $1 -w 5 -t mangle -A "$2" -j NFQUEUE --queue-num "$QNUM" --queue-bypass 2>/dev/null && return 0
+    $1 -w 5 -t mangle -A "$2" -j NFQUEUE --queue-num "$QNUM" 2>/dev/null
 }
 
 apply_rules() {
@@ -116,8 +116,8 @@ apply_rules() {
     WAN=$(wan_iface)
     for t in iptables ip6tables; do
         command -v $t >/dev/null 2>&1 || { log "rules: $t not found"; continue; }
-        $t -t mangle -N nfqttli 2>/dev/null || { log "rules: cannot create nfqttli ($t)"; continue; }
-        $t -t mangle -N nfqttlo 2>/dev/null
+        $t -w 5 -t mangle -N nfqttli 2>/dev/null || { log "rules: cannot create nfqttli ($t)"; continue; }
+        $t -w 5 -t mangle -N nfqttlo 2>/dev/null
         nfq_target $t nfqttli
         nfq_target $t nfqttlo
 
@@ -126,20 +126,20 @@ apply_rules() {
         # Only traffic that leaves or arrives through the WAN needs the
         # rewrite; LAN<->LAN forwarding is left alone.
         if [ -n "$WAN" ]; then
-            $t -t mangle -A FORWARD -o "$WAN" -j nfqttli || log "rules: FORWARD -o $WAN failed ($t)"
-            $t -t mangle -A FORWARD -i "$WAN" -j nfqttli || log "rules: FORWARD -i $WAN failed ($t)"
+            $t -w 5 -t mangle -A FORWARD -o "$WAN" -j nfqttli || log "rules: FORWARD -o $WAN failed ($t)"
+            $t -w 5 -t mangle -A FORWARD -i "$WAN" -j nfqttli || log "rules: FORWARD -i $WAN failed ($t)"
         else
-            $t -t mangle -A FORWARD -j nfqttli || log "rules: FORWARD failed ($t)"
+            $t -w 5 -t mangle -A FORWARD -j nfqttli || log "rules: FORWARD failed ($t)"
             log "rules: no WAN route yet, FORWARD unrestricted ($t)"
         fi
         # Locally generated traffic: only worth queueing for the TCP split.
         if [ "$SPLIT" -eq 1 ]; then
-            $t -t mangle -A OUTPUT -j nfqttlo || log "rules: OUTPUT failed ($t)"
+            $t -w 5 -t mangle -A OUTPUT -j nfqttlo || log "rules: OUTPUT failed ($t)"
         else
             log "rules: OUTPUT queue skipped, split disabled ($t)"
         fi
         # Locally *destined* traffic only (never forwarded -> safe).
-        $t -t mangle -A PREROUTING -m addrtype --dst-type LOCAL -j nfqttli 2>/dev/null \
+        $t -w 5 -t mangle -A PREROUTING -m addrtype --dst-type LOCAL -j nfqttli 2>/dev/null \
             || log "rules: PREROUTING/addrtype skipped ($t)"
     done
     log "rules applied (queue $QNUM)"
@@ -164,8 +164,8 @@ snapshot() {
         echo "### $(date '+%F %T') uptime=$(cut -d. -f1 /proc/uptime)"
         echo "nfqttl: $(pidof nfqttl)"
         echo "iptables:"
-        iptables -t mangle -L nfqttli -n -v 2>/dev/null | tail -2
-        iptables -t mangle -L nfqttlo -n -v 2>/dev/null | tail -2
+        iptables -w 5 -t mangle -L nfqttli -n -v 2>/dev/null | tail -2
+        iptables -w 5 -t mangle -L nfqttlo -n -v 2>/dev/null | tail -2
         echo "mem: $(grep -E 'MemFree|MemAvailable' /proc/meminfo | tr '\n' ' ')"
         echo "load: $(cat /proc/loadavg)"
     } > "$STATE.tmp" 2>&1 && mv -f "$STATE.tmp" "$STATE"

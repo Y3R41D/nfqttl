@@ -25,13 +25,13 @@ pkill -9 nfqttl 2>/dev/null
 for t in iptables ip6tables; do
     command -v $t >/dev/null 2>&1 || continue
     for c in PREROUTING INPUT FORWARD OUTPUT POSTROUTING; do
-        while $t -t mangle -D "$c" -j nfqttli 2>/dev/null; do :; done
-        while $t -t mangle -D "$c" -j nfqttlo 2>/dev/null; do :; done
+        while $t -w 5 -t mangle -D "$c" -j nfqttli 2>/dev/null; do :; done
+        while $t -w 5 -t mangle -D "$c" -j nfqttlo 2>/dev/null; do :; done
     done
-    $t -t mangle -F nfqttli 2>/dev/null
-    $t -t mangle -X nfqttli 2>/dev/null
-    $t -t mangle -F nfqttlo 2>/dev/null
-    $t -t mangle -X nfqttlo 2>/dev/null
+    $t -w 5 -t mangle -F nfqttli 2>/dev/null
+    $t -w 5 -t mangle -X nfqttli 2>/dev/null
+    $t -w 5 -t mangle -F nfqttlo 2>/dev/null
+    $t -w 5 -t mangle -X nfqttlo 2>/dev/null
 done
 
 set_perm "$MODPATH/nfqttl" 0 0 0755

@@ -43,8 +43,8 @@ WAN_FORCE=
 
 [ -f "$CONF" ] || cat > "$CONF" <<'EOF'
 # nfqttl: configuracion (se lee en cada arranque; reinicia para aplicar)
-# ttl        TTL de los paquetes que salen por la WAN          (1-255)
-# ttllan     TTL de los paquetes que entran desde la LAN       (1-255)
+# ttl        TTL final de los paquetes que salen por la WAN (ej. 64)  (1-255)
+# ttllan     se conserva por compatibilidad (no se usa en FORWARD)    (1-255)
 # split      1 = partir secuencias TCP (anti-DPI), 0 = apagado
 # queue      numero de cola NFQUEUE (1-65535)
 # interface  fuerza la interfaz WAN; vacio = detectarla sola
@@ -115,22 +115,41 @@ daemon_pid() {
 # outside netfilter, the FORWARD queue never sees them and the TTL is not
 # rewritten (silently). The module is pointless with offload on, so disable
 # it while installed and remember the original value for uninstall.sh.
+clear_tc_offload() {
+    # Android 15 sigue offloadeando por eBPF aunque tether_offload_disabled=1;
+    # los filtros TC de ap0/ccmni0 se saltan iptables/FORWARD. Quitarlos en
+    # caliente y desactivar el override de DeviceConfig (aplica al reiniciar).
+    for i in $(ls /sys/class/net 2>/dev/null | grep -E '^(ap[0-9]+|softap[0-9]+|ccmni[0-9]+|rndis[0-9]+|bt-pan)$'); do
+        tc filter del dev "$i" ingress 2>/dev/null && log "offload: TC ingress limpiado en $i" || true
+    done
+}
+
 set_offload() {
-    command -v settings >/dev/null 2>&1 || {
-        log "offload: 'settings' not found, cannot check tethering offload"
-        return 0
-    }
-    cur=$(bounded 10 settings get global tether_offload_disabled 2>/dev/null)
-    if [ "$cur" = "1" ]; then
-        log "offload: tethering offload already disabled"
-        return 0
-    fi
-    [ -f "$LOGDIR/.offload.orig" ] || echo "${cur:-null}" > "$LOGDIR/.offload.orig"
-    if bounded 15 settings put global tether_offload_disabled 1 2>/dev/null; then
-        log "offload: tether_offload_disabled=1 (was ${cur:-null})"
+    if command -v settings >/dev/null 2>&1; then
+        cur=$(bounded 10 settings get global tether_offload_disabled 2>/dev/null)
+        if [ "$cur" = "1" ]; then
+            log "offload: tethering offload already disabled"
+        else
+            [ -f "$LOGDIR/.offload.orig" ] || echo "${cur:-null}" > "$LOGDIR/.offload.orig"
+            if bounded 15 settings put global tether_offload_disabled 1 2>/dev/null; then
+                log "offload: tether_offload_disabled=1 (was ${cur:-null})"
+            else
+                log "offload: WARNING could not set tether_offload_disabled"
+            fi
+        fi
     else
-        log "offload: WARNING could not set tether_offload_disabled"
+        log "offload: 'settings' not found, cannot check tethering offload"
     fi
+    if command -v device_config >/dev/null 2>&1; then
+        orig=$(bounded 10 device_config get connectivity override_tether_enable_bpf_offload 2>/dev/null)
+        [ -f "$LOGDIR/.bpf_override.orig" ] || echo "${orig:-null}" > "$LOGDIR/.bpf_override.orig"
+        if bounded 15 device_config put connectivity override_tether_enable_bpf_offload false 2>/dev/null; then
+            log "offload: override_tether_enable_bpf_offload=false (was ${orig:-null})"
+        else
+            log "offload: WARNING could not set override_tether_enable_bpf_offload"
+        fi
+    fi
+    clear_tc_offload
 }
 
 rotate() { # file maxsize
@@ -204,6 +223,7 @@ nfq_target() { # tool chain
 
 apply_rules() {
     flush_rules
+    clear_tc_offload
     WAN=$(wan_iface)
     for t in iptables ip6tables; do
         command -v $t >/dev/null 2>&1 || { log "rules: $t not found"; continue; }
@@ -336,6 +356,7 @@ while :; do
     if [ -f "$LOGDIR/.disable" ]; then
         log "disable flag found, flushing rules and exiting"
         flush_rules
+        pkill -9 nfqttl 2>/dev/null
         exit 0
     fi
     snapshot

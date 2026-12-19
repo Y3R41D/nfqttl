@@ -30,11 +30,11 @@
 #include <sys/prctl.h>
 
 
-#include <sys/poll.h>
+#include <poll.h>
 #include <sys/syscall.h>
 
 
-#define Version "v2.8"
+#define Version "v3.3"
 
 
 #include <sys/resource.h>
@@ -121,8 +121,8 @@ int checkhost(uint8_t *data, int *len){
                         if((data[i+1] == 't' || data[i+1] == 'T') && (data[i+2] == 't' || data[i+2] == 'T') && (data[i+3] == 'p' || data[i+3] == 'P')){
 				if(globalArgs.splittcp == 1){
 					for(int n = i; n; n--){
-                                                if(data[n] == '.' && (data[n+1]>='a'&&data[n+1]<='z') && (data[n+2]>='a'&&data[n+2]<='z') && (data[n-1]>='0'&&data[n-1]<='z')){
-							while(data[n] >= '.' && data[n] <= 'z')n--;
+                                                if(n + 2 < *len && data[n] == '.' && (data[n+1]>='a'&&data[n+1]<='z') && (data[n+2]>='a'&&data[n+2]<='z') && (data[n-1]>='0'&&data[n-1]<='z')){
+							while(n > 0 && data[n] >= '.' && data[n] <= 'z')n--;
 //							printf("name %s\n", data+n+1);
 							*len = n;
 							if(*len < 1){
@@ -235,23 +235,27 @@ int splittcp(uint8_t *data, int len, uint32_t *mark, uint32_t index) {
 		return 0;
 	}
 
-	if(iphdr->ttl != 64 && iphdr->ttl != 128){
+	if(iphdr->ttl != globalArgs.ttlwan && iphdr->ttl != 128){
 		return 0;
 	}
-	uint16_t iphdrl = iphdr->ihl*4;
+	int iphdrl = iphdr->ihl * 4;
+	if (iphdrl < 20 || iphdrl > len)
+		return 0;
 	struct tcphdr *tcphdr = (struct tcphdr *)( newdata + iphdrl);
+
+	if (len - iphdrl < (int)sizeof(struct tcphdr))
+		return 0;
+	int tcphdrl = tcphdr->doff * 4;
+	if (tcphdrl < 20 || iphdrl + tcphdrl > len)
+		return 0;
 
 	uint16_t dport = ntohs(tcphdr->dest);
 	if(dport != 443 && dport != 80 && dport)
 		return 0;
 
-	int tcphdrl = tcphdr->doff*4;
 	int allhdrl = iphdrl+tcphdrl;
 	int len_payload = len-iphdrl-tcphdrl;
 	int newlen = len-iphdrl-tcphdrl;
-
-	if (tcphdrl < 20 || len_payload < 0 || allhdrl > len)
-		return 0;
 
 	if(filtersplit(iphdr, tcphdr, data + allhdrl, &newlen, mark) == 0) return 0;
 
@@ -260,7 +264,7 @@ int splittcp(uint8_t *data, int len, uint32_t *mark, uint32_t index) {
 
 	iphdr->tot_len = htons(allhdrl+newlen);
 
-	iphdr->ttl = globalArgs.ttl;
+	iphdr->ttl = globalArgs.ttlwan;
 //	iphdr->frag_off = 0;
 	nfq_tcp_compute_checksum_ipv4(tcphdr, iphdr);
 
@@ -287,6 +291,7 @@ int splittcp(uint8_t *data, int len, uint32_t *mark, uint32_t index) {
 
 	if (sendto(sock, (char*)newdata, allhdrl+newlen, 0, (struct sockaddr*)&si, sizeof(struct sockaddr)) == -1) {
 		perror("sendto 1");
+		close(sock);
 		return 0;
 	}
 
@@ -347,12 +352,12 @@ int print_route(struct nlmsghdr *n, void *arg)
         
         
         parse_rtattr(tb, RTA_MAX, RTM_RTA(r), len);
-	if(r->rtm_scope == RT_SCOPE_UNIVERSE){
+	if(r->rtm_scope == RT_SCOPE_UNIVERSE && tb[RTA_OIF]){
 		globalArgs.index = rta_getattr_u32(tb[RTA_OIF]);
 		globalArgs.ttl = globalArgs.ttlwan;
 
 	}
-        if (tb[RTA_DST] && rta_getattr_u32(tb[RTA_OIF]) == globalArgs.index && globalArgs.index) {
+        if (tb[RTA_DST] && tb[RTA_OIF] && rta_getattr_u32(tb[RTA_OIF]) == globalArgs.index && globalArgs.index) {
                 if (r->rtm_dst_len == 24) {
 			globalArgs.ttl = globalArgs.ttllan;
 		}
@@ -418,7 +423,7 @@ static int cb(struct nfq_q_handle *qh, struct nfgenmsg *nfmsg,
 				 * tot_len is what the packet claims to be, len is what the
 				 * kernel actually handed us. Re-injecting a truncated
 				 * packet is what kills this kernel. */
-				if(len < (int)sizeof(struct iphdr) || ntohs(iphdr->tot_len) > len){
+				if(len < (int)sizeof(struct iphdr) || ntohs(iphdr->tot_len) > len || iphdr->ihl < 5){
 					ret = nfq_set_verdict(qh, id, NF_ACCEPT, 0, NULL);
 				}else if(iin){
 					if (iin == globalArgs.index){
@@ -428,11 +433,16 @@ static int cb(struct nfq_q_handle *qh, struct nfgenmsg *nfmsg,
 							ret = nfq_set_verdict(qh, id, NF_ACCEPT, len, newdata);
 						}else ret = nfq_set_verdict(qh, id, NF_ACCEPT, 0, NULL);
 					}else if (iin != globalArgs.index){
-						if(iphdr->ttl == globalArgs.ttlwan || iphdr->ttl == 128){
-							if(splittcp(newdata, len, &mark, 0)){
+						/* FORWARD corre despues de ip_forward(), que ya
+						 * decremento el TTL. Un cliente tipico manda 64
+						 * (queda 63) o 128 en Windows (queda 127).
+						 * Normalizamos a ttlwan (normalmente 64) para que
+						 * el operador no vea tráfico con TTL 63. */
+						if((int)iphdr->ttl == (int)globalArgs.ttlwan - 1 || iphdr->ttl == 127){
+							iphdr->ttl = globalArgs.ttlwan;
+							if(splittcp(newdata, len, &mark, iout)){
 								ret = nfq_set_verdict(qh, id, NF_DROP, 0, NULL);
 							}else if(!globalArgs.mark || (globalArgs.mark && mark != globalArgs.mark)){
-								iphdr->ttl = globalArgs.ttl == globalArgs.ttllan ? 66 : globalArgs.ttllan;
 								nfq_ip_set_checksum(iphdr);
 								ret = nfq_set_verdict(qh, id, NF_ACCEPT, len, newdata);
 							}else ret = nfq_set_verdict(qh, id, NF_ACCEPT, 0, NULL);
@@ -443,7 +453,7 @@ static int cb(struct nfq_q_handle *qh, struct nfgenmsg *nfmsg,
 						if(splittcp(newdata, len, &mark, iout)){
 							ret = nfq_set_verdict(qh, id, NF_DROP, 0, NULL);
 						}else if(!globalArgs.mark || (globalArgs.mark && mark != globalArgs.mark)){
-							iphdr->ttl = globalArgs.ttl;
+							iphdr->ttl = globalArgs.ttlwan;
 							nfq_ip_set_checksum(iphdr);
 							ret = nfq_set_verdict(qh, id, NF_ACCEPT, len, newdata);
 						}else ret = nfq_set_verdict2(qh, id, NF_ACCEPT, mark, 0, NULL);
@@ -464,13 +474,13 @@ static int cb(struct nfq_q_handle *qh, struct nfgenmsg *nfmsg,
 							ip6hdr->ip6_hops = globalArgs.ttl;
 							ret = nfq_set_verdict(qh, id, NF_ACCEPT, len, newdata);
 						}else ret = nfq_set_verdict(qh, id, NF_ACCEPT, 0, NULL);
-					}else if(ip6hdr->ip6_hops == globalArgs.ttlwan || ip6hdr->ip6_hops == 128){
-						ip6hdr->ip6_hops = globalArgs.ttl == globalArgs.ttllan ? 66 : globalArgs.ttllan;
+					}else if((int)ip6hdr->ip6_hops == (int)globalArgs.ttlwan - 1 || ip6hdr->ip6_hops == 127){
+						ip6hdr->ip6_hops = globalArgs.ttlwan;
 						ret = nfq_set_verdict(qh, id, NF_ACCEPT, len, newdata);
 					}else ret = nfq_set_verdict(qh, id, NF_ACCEPT, 0, NULL);
 				}else if(iout == globalArgs.index){
 					if(ip6hdr->ip6_hops == globalArgs.ttlwan){
-						ip6hdr->ip6_hops = globalArgs.ttl;
+						ip6hdr->ip6_hops = globalArgs.ttlwan;
 						ret = nfq_set_verdict(qh, id, NF_ACCEPT, len, newdata);
 					}else ret = nfq_set_verdict2(qh, id, NF_ACCEPT, mark, 0, NULL);
 				}else ret = nfq_set_verdict(qh, id, NF_ACCEPT, 0, NULL);

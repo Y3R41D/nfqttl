@@ -5,7 +5,7 @@
 
 ui_print " "
 ui_print " ********************************** "
-ui_print " *    Nfqttl (fork) v3.2          * "
+ui_print " *    Nfqttl (fork) v3.3          * "
 ui_print " *  NFQUEUE seguro + config       * "
 ui_print " ********************************** "
 
@@ -38,6 +38,7 @@ set_perm "$MODPATH/nfqttl" 0 0 0755
 set_perm "$MODPATH/service.sh" 0 0 0755
 set_perm "$MODPATH/supervisor.sh" 0 0 0755
 set_perm "$MODPATH/action.sh" 0 0 0755
+set_perm "$MODPATH/control.sh" 0 0 0755
 set_perm "$MODPATH/uninstall.sh" 0 0 0755
 mkdir -p /data/adb/nfqttl
 

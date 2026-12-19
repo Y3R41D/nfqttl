@@ -1,8 +1,11 @@
 # Nfqttl (fork)
 
 * Módulo para modificar el TTL/seq de los paquetes en tethering.
-* TTL 64 en la interfaz de datos móviles, 65/66 en la interfaz local (wifi, bluetooth).
-* Parte secuencias TCP (anti-DPI / anti-detección de tethering).
+* Normaliza el TTL de los paquetes reenviados: tras `ip_forward()` llegan con
+  63/127 (cliente 64/128) y salen por la WAN con 64 (`ttl=64`).
+* Parte secuencias TCP (anti-DPI / anti-detección de tethering) en puertos 80/443.
+* Desactiva el BPF/hardware offload del tethering (override de DeviceConfig +
+  limpieza de filtros TC) para que el tráfico pase por `FORWARD`/NFQUEUE.
 * Devuelve a TTL 64 los paquetes entrantes con TTL 1.
 * IPv6: reescribe el hop-limit igual que IPv4 (en 2.8 el IPv6 de salida se
   descartaba, lo que dejaba sin internet a los clientes en operadores v6-only).
@@ -19,13 +22,36 @@
 2. Reiniciar.
 3. El módulo arranca solo (service.sh -> supervisor.sh).
 
+## WebUI / control temporal
+
+El módulo incluye `webroot/index.html`: desde el gestor (KernelSU / APatch)
+pulsa **Abrir** en la tarjeta del módulo. La WebUI permite:
+
+* Ver estado (daemon, reglas FORWARD, BPF offload, autoarranque).
+* **Activar ahora** / **Desactivar ahora** el fix de forma temporal (root).
+* Editar `ttl`, `ttllan`, `split`, `queue`, `interface` y aplicar.
+* Activar/desactivar el autoarranque del módulo al iniciar.
+* Ver los últimos logs.
+
+Lo mismo se puede hacer por shell root con `control.sh`:
+
+```sh
+su -c 'sh /data/adb/modules/nfqttl/control.sh status'
+su -c 'sh /data/adb/modules/nfqttl/control.sh on'
+su -c 'sh /data/adb/modules/nfqttl/control.sh off'
+su -c 'sh /data/adb/modules/nfqttl/control.sh autostart off'
+```
+
+En la PC, con adb: `scripts/tether-fix-on.sh` y `scripts/tether-fix-off.sh`
+aplican/quitan el fix temporalmente sin tocar el autoarranque del módulo.
+
 ## Configuración
 
 Al primer arranque se crea `/data/adb/nfqttl/config`:
 
 ```ini
-ttl=64          # TTL de los paquetes que salen por la WAN
-ttllan=65       # TTL de los paquetes que entran desde la LAN
+ttl=64          # TTL final de los paquetes que salen por la WAN (lo que ve el operador)
+ttllan=65       # se conserva por compatibilidad (no se usa en el hook FORWARD)
 split=1         # 1 = partir secuencias TCP (anti-DPI), 0 = apagado
 queue=6464      # numero de cola NFQUEUE
 interface=      # interfaz WAN forzada; vacio = detectarla sola

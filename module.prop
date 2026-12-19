@@ -1,6 +1,6 @@
 id=nfqttl
 name=Nfqttl (fork)
-version=v3.2
-versionCode=320
+version=v3.3
+versionCode=330
 author=Cyborg-one (fork: Y3R41D)
 description=TTL + TCP split para tethering. NFQUEUE en FORWARD para no reingresar a ip_forward (evita el kernel BUG de skbuff con trafico reenviado), fail-open y logs persistentes en /data/adb/nfqttl.

@@ -1,0 +1,388 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="color-scheme" content="light dark">
+<title>nfqttl</title>
+<style>
+:root {
+  --bg: #f3f4f6;
+  --card: #ffffff;
+  --text: #111827;
+  --muted: #6b7280;
+  --border: #e5e7eb;
+  --accent: #2563eb;
+  --ok: #15803d;
+  --ok-bg: #dcfce7;
+  --bad: #b91c1c;
+  --bad-bg: #fee2e2;
+  --input: #ffffff;
+  --code: #111827;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0f1115;
+    --card: #171a21;
+    --text: #e5e7eb;
+    --muted: #9ca3af;
+    --border: #2a2f3a;
+    --accent: #60a5fa;
+    --ok: #86efac;
+    --ok-bg: #14351f;
+    --bad: #fca5a5;
+    --bad-bg: #3a1616;
+    --input: #0f1115;
+    --code: #d1d5db;
+  }
+}
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; padding: 0; }
+body {
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  padding: 16px 14px calc(24px + env(safe-area-inset-bottom, 0px));
+  max-width: 720px;
+  margin: 0 auto;
+  line-height: 1.4;
+}
+h1 { font-size: 1.35rem; margin: 0 0 2px; }
+.sub { color: var(--muted); font-size: .82rem; margin-bottom: 14px; }
+.card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 14px;
+  margin-bottom: 12px;
+}
+.card h2 { font-size: .95rem; margin: 0 0 10px; letter-spacing: .01em; }
+.badge {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: .82rem; font-weight: 600; padding: 4px 10px;
+  border-radius: 999px; margin-bottom: 10px;
+}
+.badge.on { color: var(--ok); background: var(--ok-bg); }
+.badge.off { color: var(--bad); background: var(--bad-bg); }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.kv { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; font-size: .84rem; }
+.kv .k { color: var(--muted); }
+.kv .v { font-variant-numeric: tabular-nums; text-align: right; word-break: break-all; }
+.row { display: flex; gap: 8px; flex-wrap: wrap; }
+button {
+  font: inherit; font-size: .88rem; font-weight: 600;
+  border: 1px solid var(--border);
+  background: var(--card); color: var(--text);
+  border-radius: 10px; padding: 9px 13px; cursor: pointer;
+  flex: 1 1 auto; min-height: 40px;
+}
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button.danger { color: var(--bad); }
+button:disabled { opacity: .5; cursor: default; }
+.field { display: grid; grid-template-columns: 1fr 110px; align-items: center; gap: 8px; margin-bottom: 9px; }
+.field label { font-size: .85rem; }
+.field .hint { display: block; color: var(--muted); font-size: .72rem; font-weight: 400; }
+input[type="number"], input[type="text"] {
+  width: 100%; font: inherit; font-size: .9rem;
+  background: var(--input); color: var(--text);
+  border: 1px solid var(--border); border-radius: 9px;
+  padding: 8px 9px; min-height: 38px;
+}
+input[type="text"] { grid-column: 1 / -1; }
+.switch-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.switch-row .label { font-size: .87rem; }
+.switch-row .hint { display: block; color: var(--muted); font-size: .72rem; margin-top: 2px; }
+.switch { position: relative; width: 46px; height: 26px; flex: 0 0 auto; }
+.switch input { opacity: 0; width: 0; height: 0; }
+.slider {
+  position: absolute; inset: 0; background: var(--border);
+  border-radius: 999px; transition: .18s; cursor: pointer;
+}
+.slider:before {
+  content: ""; position: absolute; width: 20px; height: 20px;
+  left: 3px; top: 3px; background: #fff; border-radius: 50%;
+  transition: .18s; box-shadow: 0 1px 3px rgba(0,0,0,.3);
+}
+.switch input:checked + .slider { background: var(--accent); }
+.switch input:checked + .slider:before { transform: translateX(20px); }
+pre {
+  background: var(--bg); color: var(--code);
+  border: 1px solid var(--border); border-radius: 10px;
+  padding: 10px; margin: 8px 0 0; font-size: .74rem;
+  white-space: pre-wrap; word-break: break-word;
+  max-height: 260px; overflow: auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+.note { color: var(--muted); font-size: .75rem; margin-top: 8px; }
+.hidden { display: none; }
+.msg { font-size: .8rem; margin-top: 8px; min-height: 1.2em; }
+.msg.err { color: var(--bad); }
+.msg.ok { color: var(--ok); }
+</style>
+</head>
+<body>
+  <h1>nfqttl</h1>
+  <div class="sub">Fix de TTL + anti-DPI para tethering · WebUI de configuración</div>
+
+  <div class="card">
+    <h2>Estado</h2>
+    <div id="stateBadge" class="badge off"><span class="dot"></span><span id="stateText">Comprobando…</span></div>
+    <div class="kv" id="statusKv"></div>
+    <div class="row" style="margin-top:12px">
+      <button id="btnOn" class="primary" type="button">Activar ahora</button>
+      <button id="btnOff" class="danger" type="button">Desactivar ahora</button>
+      <button id="btnRefresh" type="button">Refrescar</button>
+    </div>
+    <div class="note">“Activar ahora” aplica el fix en esta sesión mediante root (temporal). No cambia el autoarranque.</div>
+    <div id="actionMsg" class="msg"></div>
+  </div>
+
+  <div class="card">
+    <h2>Arranque automático</h2>
+    <div class="switch-row">
+      <div>
+        <div class="label">Activar el módulo al iniciar</div>
+        <span class="hint">Si está apagado, el módulo queda deshabilitado y solo corre al pulsar “Activar ahora” o ejecutar el script.</span>
+      </div>
+      <label class="switch">
+        <input type="checkbox" id="autostartToggle">
+        <span class="slider"></span>
+      </label>
+    </div>
+    <div id="autostartMsg" class="msg"></div>
+  </div>
+
+  <div class="card">
+    <h2>Configuración</h2>
+    <div class="field">
+      <label for="ttlInput">ttl <span class="hint">TTL final de paquetes que salen por la WAN</span></label>
+      <input type="number" id="ttlInput" min="1" max="255" value="64">
+    </div>
+    <div class="field">
+      <label for="ttllanInput">ttllan <span class="hint">Compatibilidad (no usado en FORWARD)</span></label>
+      <input type="number" id="ttllanInput" min="1" max="255" value="65">
+    </div>
+    <div class="field">
+      <label for="queueInput">queue <span class="hint">Cola NFQUEUE</span></label>
+      <input type="number" id="queueInput" min="1" max="65535" value="6464">
+    </div>
+    <div class="field">
+      <label for="ifaceInput">interface <span class="hint">Vacío = detectar WAN sola</span></label>
+      <input type="text" id="ifaceInput" placeholder="auto (ej. ccmni0)" value="">
+    </div>
+    <div class="switch-row" style="margin-bottom:10px">
+      <div>
+        <div class="label">split TCP (anti-DPI)</div>
+        <span class="hint">Parte secuencias TCP en puertos 80/443</span>
+      </div>
+      <label class="switch">
+        <input type="checkbox" id="splitToggle" checked>
+        <span class="slider"></span>
+      </label>
+    </div>
+    <div class="row">
+      <button id="btnSave" class="primary" type="button">Guardar y aplicar</button>
+    </div>
+    <div id="configMsg" class="msg"></div>
+  </div>
+
+  <div class="card">
+    <h2>Logs</h2>
+    <div class="row">
+      <button id="btnLogs" type="button">Ver últimos logs</button>
+    </div>
+    <pre id="logsOut" class="hidden"></pre>
+  </div>
+
+<script>
+(function () {
+  var CONTROL = '/data/adb/modules/nfqttl/control.sh';
+  var cbSeq = 0;
+
+  function exec(cmd) {
+    return new Promise(function (resolve, reject) {
+      if (typeof ksu === 'undefined' || !ksu.exec) {
+        reject(new Error('API ksu.exec no disponible (abre esto desde KernelSU/APatch WebUI)'));
+        return;
+      }
+      var name = 'nfqttl_cb_' + (++cbSeq) + '_' + Date.now();
+      window[name] = function (errno, stdout, stderr) {
+        try { delete window[name]; } catch (e) { window[name] = undefined; }
+        if (errno === 0) resolve(String(stdout || ''));
+        else reject(new Error(String(stderr || stdout || ('errno ' + errno)).trim()));
+      };
+      try {
+        ksu.exec(cmd, '{}', name);
+      } catch (err) {
+        try { delete window[name]; } catch (e) {}
+        reject(err);
+      }
+    });
+  }
+
+  function toast(msg) {
+    if (typeof ksu !== 'undefined' && ksu.toast) {
+      try { ksu.toast(msg); } catch (e) {}
+    }
+  }
+
+  function control(args) {
+    return exec('sh ' + CONTROL + ' ' + args);
+  }
+
+  var $ = function (id) { return document.getElementById(id); };
+  var busy = false;
+  var formDirty = false;
+  var formLoaded = false;
+
+  function setMsg(id, text, cls) {
+    var el = $(id);
+    el.textContent = text || '';
+    el.className = 'msg' + (cls ? ' ' + cls : '');
+  }
+
+  function setBusy(b) {
+    busy = b;
+    ['btnOn', 'btnOff', 'btnRefresh', 'btnSave', 'btnLogs', 'autostartToggle'].forEach(function (id) {
+      $(id).disabled = b;
+    });
+  }
+
+  function renderStatus(s) {
+    var active = s.running === '1' && s.rules === '1';
+    var badge = $('stateBadge');
+    badge.className = 'badge ' + (active ? 'on' : 'off');
+    $('stateText').textContent = active ? 'Activo' : 'Inactivo';
+    var rows = [
+      ['Daemon', s.running === '1' ? ('pid ' + s.pid) : 'detenido'],
+      ['Reglas FORWARD', s.rules === '1' ? 'sí' : 'no'],
+      ['Módulo al iniciar', s.module_disabled === '0' ? 'activado' : 'desactivado'],
+      ['BPF override', s.bpf_override || 'null'],
+      ['tether_offload_disabled', s.tether_offload_disabled || 'null']
+    ];
+    var kv = $('statusKv');
+    kv.innerHTML = '';
+    rows.forEach(function (r) {
+      var k = document.createElement('div'); k.className = 'k'; k.textContent = r[0];
+      var v = document.createElement('div'); v.className = 'v'; v.textContent = r[1];
+      kv.appendChild(k); kv.appendChild(v);
+    });
+    $('autostartToggle').checked = (s.module_disabled === '0');
+    if (!formDirty) {
+      $('ttlInput').value = s.ttl || '64';
+      $('ttllanInput').value = s.ttllan || '65';
+      $('queueInput').value = s.queue || '6464';
+      $('ifaceInput').value = s.interface || '';
+      $('splitToggle').checked = (s.split !== '0');
+      formLoaded = true;
+    }
+  }
+
+  ['ttlInput', 'ttllanInput', 'queueInput', 'ifaceInput', 'splitToggle'].forEach(function (id) {
+    $(id).addEventListener('input', function () { formDirty = true; });
+    $(id).addEventListener('change', function () { formDirty = true; });
+  });
+
+  function refresh() {
+    return control('status').then(function (out) {
+      var s = {};
+      out.split('\n').forEach(function (line) {
+        var i = line.indexOf('=');
+        if (i > 0) s[line.slice(0, i).trim()] = line.slice(i + 1).trim();
+      });
+      renderStatus(s);
+    }).catch(function (err) {
+      setMsg('actionMsg', err.message || String(err), 'err');
+    });
+  }
+
+  function runAction(args, msgId, okText) {
+    if (busy) return;
+    setBusy(true);
+    setMsg(msgId, 'Ejecutando…', '');
+    control(args).then(function (out) {
+      setMsg(msgId, okText || (out.trim().split('\n').pop() || 'OK'), 'ok');
+      toast(okText || 'OK');
+      return refresh();
+    }).catch(function (err) {
+      setMsg(msgId, err.message || String(err), 'err');
+    }).finally(function () {
+      setBusy(false);
+    });
+  }
+
+  $('btnOn').addEventListener('click', function () {
+    runAction('on', 'actionMsg', 'Fix activado');
+  });
+  $('btnOff').addEventListener('click', function () {
+    runAction('off', 'actionMsg', 'Fix desactivado');
+  });
+  $('btnRefresh').addEventListener('click', function () {
+    if (busy) return;
+    setBusy(true); setMsg('actionMsg', '', '');
+    refresh().finally(function () { setBusy(false); });
+  });
+
+  $('autostartToggle').addEventListener('change', function (e) {
+    var on = e.target.checked;
+    if (busy) return;
+    setBusy(true);
+    setMsg('autostartMsg', 'Guardando…', '');
+    control('autostart ' + (on ? 'on' : 'off')).then(function () {
+      setMsg('autostartMsg', on ? 'Autoarranque activado' : 'Autoarranque desactivado', 'ok');
+      toast(on ? 'Autoarranque activado' : 'Autoarranque desactivado');
+      return refresh();
+    }).catch(function (err) {
+      setMsg('autostartMsg', err.message || String(err), 'err');
+      e.target.checked = !on;
+    }).finally(function () {
+      setBusy(false);
+    });
+  });
+
+  $('btnSave').addEventListener('click', function () {
+    if (busy) return;
+    var ttl = $('ttlInput').value.trim();
+    var ttllan = $('ttllanInput').value.trim();
+    var queue = $('queueInput').value.trim();
+    var split = $('splitToggle').checked ? '1' : '0';
+    var iface = $('ifaceInput').value.trim();
+    if (!/^\d+$/.test(ttl) || +ttl < 1 || +ttl > 255) { setMsg('configMsg', 'ttl inválido (1-255)', 'err'); return; }
+    if (!/^\d+$/.test(ttllan) || +ttllan < 1 || +ttllan > 255) { setMsg('configMsg', 'ttllan inválido (1-255)', 'err'); return; }
+    if (!/^\d+$/.test(queue) || +queue < 1 || +queue > 65535) { setMsg('configMsg', 'queue inválido (1-65535)', 'err'); return; }
+    if (!/^[A-Za-z0-9_.-]*$/.test(iface)) { setMsg('configMsg', 'interface inválida', 'err'); return; }
+    setBusy(true);
+    setMsg('configMsg', 'Guardando…', '');
+    control('config ' + ttl + ' ' + ttllan + ' ' + split + ' ' + queue + ' ' + iface).then(function (out) {
+      var last = out.trim().split('\n').pop() || 'Config guardada';
+      formDirty = false;
+      setMsg('configMsg', last, 'ok');
+      toast(last);
+      return refresh();
+    }).catch(function (err) {
+      setMsg('configMsg', err.message || String(err), 'err');
+    }).finally(function () {
+      setBusy(false);
+    });
+  });
+
+  $('btnLogs').addEventListener('click', function () {
+    if (busy) return;
+    setBusy(true);
+    control('logs').then(function (out) {
+      var pre = $('logsOut');
+      pre.textContent = out || '(sin logs)';
+      pre.classList.remove('hidden');
+    }).catch(function (err) {
+      setMsg('actionMsg', err.message || String(err), 'err');
+    }).finally(function () {
+      setBusy(false);
+    });
+  });
+
+  refresh();
+  setInterval(function () { if (!busy) refresh(); }, 5000);
+})();
+</script>
+</body>
+</html>
